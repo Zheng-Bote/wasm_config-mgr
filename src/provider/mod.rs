@@ -44,12 +44,6 @@ impl ConfigProvider {
         env_name: &str,
         master_key_env: Option<&str>,
     ) -> Result<String, ProviderError> {
-        let container_bytes =
-            fs::read(container_path).map_err(|e| ProviderError::ContainerRead {
-                path: container_path.to_string(),
-                reason: e.to_string(),
-            })?;
-
         let key_env = master_key_env.unwrap_or(crate::cli::DEFAULT_MASTER_KEY_ENV);
         let master_key_str = Zeroizing::new(
             std::env::var(key_env)
@@ -57,10 +51,34 @@ impl ConfigProvider {
         );
         let key_material = KeyMaterial::from_raw_str(&master_key_str)
             .map_err(|e| ProviderError::InvalidMasterKey(e.to_string()))?;
+        Self::get_sealed_with_key_material(
+            container_path,
+            section,
+            key,
+            token,
+            env_name,
+            &key_material,
+        )
+    }
+
+    /// Retrieves a sealed configuration value using an explicitly provided master key.
+    pub fn get_sealed_with_key_material(
+        container_path: &str,
+        section: &str,
+        key: &str,
+        token: &str,
+        env_name: &str,
+        key_material: &KeyMaterial,
+    ) -> Result<String, ProviderError> {
+        let container_bytes =
+            fs::read(container_path).map_err(|e| ProviderError::ContainerRead {
+                path: container_path.to_string(),
+                reason: e.to_string(),
+            })?;
 
         let assignment = query_sealed_env(
             &container_bytes,
-            &key_material,
+            key_material,
             token,
             section,
             key,

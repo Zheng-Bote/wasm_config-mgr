@@ -1,14 +1,14 @@
-use std::sync::{
-    Once,
-    atomic::{AtomicUsize, Ordering},
-};
+use tempfile::TempDir;
 use wasm_config_mgr::{
     auth::{AuthError, generate_hmac_token},
     cli::CliError,
     crypto::{KeyMaterial, encrypt_ini},
     provider::{
         ConfigProvider, ProviderError,
-        http::{HttpResponse, MAX_REQUEST_BODY_BYTES, handle_http_request, parse_get_request_json},
+        http::{
+            HttpResponse, MAX_REQUEST_BODY_BYTES, handle_http_request_with_key_material,
+            parse_get_request_json,
+        },
     },
 };
 
@@ -28,15 +28,9 @@ fn assert_error_json(response: &HttpResponse, expected_status: u16) {
     assert!(json["message"].is_string());
 }
 
-fn setup_test_container(test_name: &str) -> (std::path::PathBuf, String, String) {
-    static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
-    static ENV_INIT: Once = Once::new();
-    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let tmp_dir = std::env::temp_dir().join(format!(
-        "wasm_config_provider_test_{}_{test_name}_{id}",
-        std::process::id()
-    ));
-    let _ = std::fs::create_dir_all(&tmp_dir);
+fn setup_test_container() -> (TempDir, std::path::PathBuf, String, String) {
+    let dir = tempfile::tempdir().expect("create isolated temp dir");
+    let tmp_dir = dir.path();
     let ini_path = tmp_dir.join("test.ini");
     let wcfg_path = tmp_dir.join("test.wcfg");
 
@@ -60,12 +54,8 @@ api-key = "api-key-value"
     let encrypted = encrypt_ini(&std::fs::read_to_string(&ini_path).unwrap(), &key).unwrap();
     std::fs::write(&wcfg_path, encrypted).unwrap();
 
-    // Set master key in environment once (all tests use the same test key)
-    ENV_INIT.call_once(|| unsafe {
-        std::env::set_var("WASM_CONFIG_MASTER_KEY", master_key_hex);
-    });
-
     (
+        dir,
         wcfg_path,
         client_secret_hex.to_string(),
         master_key_hex.to_string(),
@@ -75,18 +65,18 @@ api-key = "api-key-value"
 // config-provider AC-1: Das WIT-Interface wasm-config:provider/reader@0.1.0 wird definiert und exportiert Funktionen get-sealed und unseal.
 #[test]
 fn test_provider_ac1_wit_interface_binding() {
-    let (wcfg_path, secret_hex, _) = setup_test_container("ac1");
+    let (_dir, wcfg_path, secret_hex, master_hex) = setup_test_container();
+    let key = KeyMaterial::from_raw_str(&master_hex).unwrap();
     let secret_bytes = hex::decode(&secret_hex).unwrap();
     let token = generate_hmac_token("test_app", "database", "password", &secret_bytes);
 
-    // Call ConfigProvider::get_sealed and ConfigProvider::unseal_hmac directly
-    let sealed_res = ConfigProvider::get_sealed(
+    let sealed_res = ConfigProvider::get_sealed_with_key_material(
         &wcfg_path.to_string_lossy(),
         "database",
         "password",
         &token,
         "DB_PASS",
-        None,
+        &key,
     );
     assert!(sealed_res.is_ok());
     let sealed_val = sealed_res.unwrap();
@@ -109,19 +99,20 @@ fn test_provider_ac1_wit_interface_binding() {
 // config-provider AC-2: Die WIT-Funktion get-sealed validiert den Zugriff gegen Token und Policy und gibt den Wert Ende-zu-Ende versiegelt zurück; unautorisierte Zugriffe liefern einen Fehler.
 #[test]
 fn test_provider_ac2_get_sealed_and_unseal() {
-    let (wcfg_path, secret_hex, _) = setup_test_container("ac2");
+    let (_dir, wcfg_path, secret_hex, master_hex) = setup_test_container();
+    let key = KeyMaterial::from_raw_str(&master_hex).unwrap();
     let secret_bytes = hex::decode(&secret_hex).unwrap();
 
     // 1. Invalid signature token -> error
     let invalid_token =
         generate_hmac_token("test_app", "database", "password", b"wrong_secret_123");
-    let err_sig = ConfigProvider::get_sealed(
+    let err_sig = ConfigProvider::get_sealed_with_key_material(
         &wcfg_path.to_string_lossy(),
         "database",
         "password",
         &invalid_token,
         "DB_PASS",
-        None,
+        &key,
     );
     assert!(matches!(
         err_sig,
@@ -132,13 +123,13 @@ fn test_provider_ac2_get_sealed_and_unseal() {
 
     // 2. Disallowed key -> error
     let forbidden_token = generate_hmac_token("test_app", "admin", "secret", &secret_bytes);
-    let err_perm = ConfigProvider::get_sealed(
+    let err_perm = ConfigProvider::get_sealed_with_key_material(
         &wcfg_path.to_string_lossy(),
         "admin",
         "secret",
         &forbidden_token,
         "ADMIN_PASS",
-        None,
+        &key,
     );
     assert!(matches!(
         err_perm,
@@ -151,7 +142,8 @@ fn test_provider_ac2_get_sealed_and_unseal() {
 // config-provider AC-3: Der Spin-HTTP-Endpunkt verarbeitet POST /v1/config/get mit Authorization: Bearer <token> und JSON-Body und antwortet mit HTTP 200 und JSON.
 #[test]
 fn test_provider_ac3_http_success_response() {
-    let (wcfg_path, secret_hex, _) = setup_test_container("ac3");
+    let (_dir, wcfg_path, secret_hex, master_hex) = setup_test_container();
+    let key = KeyMaterial::from_raw_str(&master_hex).unwrap();
     let secret_bytes = hex::decode(&secret_hex).unwrap();
     let token = generate_hmac_token("test_app", "database", "password", &secret_bytes);
 
@@ -161,7 +153,8 @@ fn test_provider_ac3_http_success_response() {
         wcfg_path.to_string_lossy()
     );
 
-    let response = handle_http_request("POST", "/v1/config/get", &headers, &body);
+    let response =
+        handle_http_request_with_key_material("POST", "/v1/config/get", &headers, &body, &key);
     assert_eq!(response.status, 200);
     let json: serde_json::Value =
         serde_json::from_str(&response.body).expect("success response must be valid JSON");
@@ -179,14 +172,16 @@ fn test_provider_ac3_http_success_response() {
 // config-provider AC-4: Der Spin-HTTP-Endpunkt lehnt ungültige Tokens oder unautorisierte Schlüssel mit HTTP 401/403 und einer JSON-Fehlermeldung ohne Klartext-Leaks ab.
 #[test]
 fn test_provider_ac4_http_unauthorized_rejection() {
-    let (wcfg_path, _, _) = setup_test_container("ac4");
+    let (_dir, wcfg_path, _secret_hex, master_hex) = setup_test_container();
+    let key = KeyMaterial::from_raw_str(&master_hex).unwrap();
 
     // 1. Missing Authorization header -> HTTP 401
     let body = format!(
         r#"{{"container_path":"{}","section":"database","key":"password","env_name":"DB_PASS"}}"#,
         wcfg_path.to_string_lossy()
     );
-    let resp_no_auth = handle_http_request("POST", "/v1/config/get", &[], &body);
+    let resp_no_auth =
+        handle_http_request_with_key_material("POST", "/v1/config/get", &[], &body, &key);
     assert_eq!(resp_no_auth.status, 401);
     assert!(resp_no_auth.body.contains("Missing Authorization header"));
 
@@ -195,12 +190,14 @@ fn test_provider_ac4_http_unauthorized_rejection() {
         "Authorization".to_string(),
         "Bearer invalid_token".to_string(),
     )];
-    let resp_bad_token = handle_http_request("POST", "/v1/config/get", &bad_headers, &body);
+    let resp_bad_token =
+        handle_http_request_with_key_material("POST", "/v1/config/get", &bad_headers, &body, &key);
     assert_eq!(resp_bad_token.status, 401);
     assert!(resp_bad_token.body.contains(r#""status":"error""#));
 
     // 3. Invalid HTTP Method -> HTTP 405
-    let resp_method = handle_http_request("GET", "/v1/config/get", &bad_headers, &body);
+    let resp_method =
+        handle_http_request_with_key_material("GET", "/v1/config/get", &bad_headers, &body, &key);
     assert_eq!(resp_method.status, 405);
 }
 
@@ -232,7 +229,8 @@ fn test_provider_http_parse_json_with_escapes_and_invalid_payloads() {
 // http-handler-robustness AC-4: Fehlendes env_name wird über derive_env_name aus section und key gebildet.
 #[test]
 fn test_provider_http_default_env_name_uses_derive_env_name() {
-    let (wcfg_path, secret_hex, _) = setup_test_container("default_env");
+    let (_dir, wcfg_path, secret_hex, master_hex) = setup_test_container();
+    let key = KeyMaterial::from_raw_str(&master_hex).unwrap();
     let secret_bytes = hex::decode(&secret_hex).unwrap();
     let token = generate_hmac_token("test_app", "database", "api-key", &secret_bytes);
     let headers = vec![("Authorization".to_string(), format!("Bearer {token}"))];
@@ -241,7 +239,8 @@ fn test_provider_http_default_env_name_uses_derive_env_name() {
         wcfg_path.to_string_lossy()
     );
 
-    let response = handle_http_request("POST", "/v1/config/get", &headers, &body);
+    let response =
+        handle_http_request_with_key_material("POST", "/v1/config/get", &headers, &body, &key);
     assert_eq!(response.status, 200);
     let json: serde_json::Value =
         serde_json::from_str(&response.body).expect("valid JSON response");
@@ -257,7 +256,8 @@ fn test_provider_http_default_env_name_uses_derive_env_name() {
 // http-handler-robustness AC-3: Typisierte Fehler werden auf HTTP 401/403/404/400/500 abgebildet.
 #[test]
 fn test_provider_http_status_mapping_typed_errors() {
-    let (wcfg_path, secret_hex, _) = setup_test_container("status_map");
+    let (_dir, wcfg_path, secret_hex, master_hex) = setup_test_container();
+    let key = KeyMaterial::from_raw_str(&master_hex).unwrap();
     let secret_bytes = hex::decode(&secret_hex).unwrap();
     let path = wcfg_path.to_string_lossy().to_string();
     let body = |section: &str, key: &str, env: &str| {
@@ -276,48 +276,53 @@ fn test_provider_http_status_mapping_typed_errors() {
     };
 
     // Unknown client -> 401
-    let resp = handle_http_request(
+    let resp = handle_http_request_with_key_material(
         "POST",
         "/v1/config/get",
         &auth("ghost_app", "database", "password"),
         &body("database", "password", "DB_PASS"),
+        &key,
     );
     assert_error_json(&resp, 401);
 
     // Disallowed key -> 403
-    let resp = handle_http_request(
+    let resp = handle_http_request_with_key_material(
         "POST",
         "/v1/config/get",
         &auth("test_app", "admin", "secret"),
         &body("admin", "secret", "ADMIN_PASS"),
+        &key,
     );
     assert_error_json(&resp, 403);
 
     // Entry not found -> 404
-    let resp = handle_http_request(
+    let resp = handle_http_request_with_key_material(
         "POST",
         "/v1/config/get",
         &auth("test_app", "database", "missing"),
         &body("database", "missing", "MISSING_VALUE"),
+        &key,
     );
     assert_error_json(&resp, 404);
 
     // Invalid JSON request -> 400
-    let resp = handle_http_request(
+    let resp = handle_http_request_with_key_material(
         "POST",
         "/v1/config/get",
         &auth("test_app", "database", "password"),
         "{",
+        &key,
     );
     assert_error_json(&resp, 400);
 
     // Internal provider error (missing container file) -> 500
     let missing_body = r#"{"container_path":"/nonexistent/wasm_config_mgr_missing.wcfg","section":"database","key":"password","env_name":"DB_PASS"}"#;
-    let resp = handle_http_request(
+    let resp = handle_http_request_with_key_material(
         "POST",
         "/v1/config/get",
         &auth("test_app", "database", "password"),
         missing_body,
+        &key,
     );
     assert_error_json(&resp, 500);
 }
@@ -342,25 +347,28 @@ fn test_provider_http_request_body_size_limit() {
         "a".repeat(MAX_REQUEST_BODY_BYTES)
     );
     assert!(oversized.len() > MAX_REQUEST_BODY_BYTES);
+    let key = KeyMaterial::from_raw_str(&"ab".repeat(32)).unwrap();
 
-    let response = handle_http_request("POST", "/v1/config/get", &[], &oversized);
+    let response =
+        handle_http_request_with_key_material("POST", "/v1/config/get", &[], &oversized, &key);
     assert_error_json(&response, 413);
 }
 
 // secret-redaction-zeroize AC-3: ConfigProvider::unseal_hmac liefert Zeroizing und leakt secret_hex nicht in Fehlern.
 #[test]
 fn test_provider_unseal_hmac_zeroizes_result_and_secret() {
-    let (wcfg_path, secret_hex, _) = setup_test_container("zeroize_ac3");
+    let (_dir, wcfg_path, secret_hex, master_hex) = setup_test_container();
+    let key = KeyMaterial::from_raw_str(&master_hex).unwrap();
     let secret_bytes = hex::decode(&secret_hex).unwrap();
     let token = generate_hmac_token("test_app", "database", "password", &secret_bytes);
 
-    let sealed = ConfigProvider::get_sealed(
+    let sealed = ConfigProvider::get_sealed_with_key_material(
         &wcfg_path.to_string_lossy(),
         "database",
         "password",
         &token,
         "DB_PASS",
-        None,
+        &key,
     )
     .expect("sealed value retrieval succeeds");
 

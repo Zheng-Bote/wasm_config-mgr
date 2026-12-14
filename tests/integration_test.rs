@@ -505,10 +505,9 @@ fn test_ac7_end_to_end_response_sealing_no_plaintext_on_stdout() {
     let client_secret = hex::decode(client_secret_hex).unwrap();
     let hmac_token = generate_hmac_token("billing_service", "database", "password", &client_secret);
 
-    let tmp_dir = std::env::temp_dir().join("wasm_config_mgr_test_ac7");
-    let _ = std::fs::create_dir_all(&tmp_dir);
-    let ini_path = tmp_dir.join("test.ini");
-    let wcfg_path = tmp_dir.join("test.wcfg");
+    let tmp_dir = tempfile::tempdir().expect("create isolated temp dir");
+    let ini_path = tmp_dir.path().join("test.ini");
+    let wcfg_path = tmp_dir.path().join("test.wcfg");
     std::fs::write(&ini_path, &ini_text).unwrap();
 
     // 1. Encrypt via CLI
@@ -599,8 +598,6 @@ fn test_ac7_end_to_end_response_sealing_no_plaintext_on_stdout() {
         wrong_secret_unseal,
         Err(CliError::Crypto(CryptoError::AuthenticationFailed))
     ));
-
-    let _ = std::fs::remove_dir_all(&tmp_dir);
 }
 
 // ed25519-sealing-hardening AC-1: Small-Order-/Identity-Punkte als Client-Pubkey oder ephemeres R werden abgelehnt.

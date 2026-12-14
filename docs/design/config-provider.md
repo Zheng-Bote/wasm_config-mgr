@@ -71,8 +71,8 @@ Setzt das PRD `docs/prd/config-provider.md` um.
 |---|---|---|
 | AC-1 | `wit/config-provider.wit` & `src/provider/mod.rs` | `tests/provider_test.rs::test_provider_ac1_wit_interface_binding` |
 | AC-2 | `src/provider/mod.rs` (`get_sealed`, `unseal_hmac`) | `tests/provider_test.rs::test_provider_ac2_get_sealed_and_unseal` |
-| AC-3 | `spin/src/lib.rs` (`handle_http_request`) | `tests/provider_test.rs::test_provider_ac3_http_success_response` |
-| AC-4 | `spin/src/lib.rs` (Fehlerbehandlung 401/403) | `tests/provider_test.rs::test_provider_ac4_http_unauthorized_rejection` |
+| AC-3 | `src/provider/http.rs` (`handle_http_request`) | `tests/provider_test.rs::test_provider_ac3_http_success_response` |
+| AC-4 | `src/provider/http.rs` (Fehlerbehandlung 401/403) | `tests/provider_test.rs::test_provider_ac4_http_unauthorized_rejection` |
 
 ## Sicherheit
 
