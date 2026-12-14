@@ -43,6 +43,11 @@ Setzt das PRD `docs/prd/spin-http-component.md` um.
 | AC-3 | Wiederverwendung `handle_http_request`, keine Krypto-Duplikate | `tests/spin_component_test.rs::test_spin_component_reuses_core_handler_without_crypto_duplication` |
 | AC-4 | CGI-Entfernung, Manifest/Doku, WASM-Build | `tests/spin_component_test.rs::test_spin_component_trigger_and_docs` |
 
-## Offene Punkte
+## Verifikation mit Spin
 
-- `spin build`/`spin up` konnte in dieser Agent-Umgebung nicht ausgeführt werden (Spin-CLI nicht installiert); verifiziert wurden `cargo build --target wasm32-wasip2 --release`, `cargo clippy --target wasm32-wasip2 --features wit-bindgen -- -D warnings` sowie der Nachweis des Exports `wasi:http/incoming-handler@0.2.12` im erzeugten Wasm-Binary.
+- Mit Spin `4.3.1` verifiziert:
+  - `spin build --file spin/spin.toml` baut die Komponente erfolgreich.
+  - `spin up --file spin/spin.toml --env WASM_CONFIG_MASTER_KEY=...` startet den HTTP-Trigger unter `/v1/config/...`.
+  - `POST /v1/config/get` mit gültigem Bearer-Token liefert `HTTP 200`, `Content-Type: application/json` und eine `wcfg-sealed:v1:hmac:...`-Antwort; die Antwort wurde mit dem Client-Secret erfolgreich entsiegelt.
+  - Ohne Authorization-Header antwortet der Dienst mit `HTTP 401` und JSON-Fehlerbody.
+- Zusätzlich: `cargo build --target wasm32-wasip2 --release`, `cargo clippy --target wasm32-wasip2 --features wit-bindgen -- -D warnings` sowie Nachweis des Exports `wasi:http/incoming-handler@0.2.12` im erzeugten Wasm-Binary.
