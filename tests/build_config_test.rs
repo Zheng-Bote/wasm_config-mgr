@@ -7,7 +7,10 @@ fn test_clippy_fixes_use_no_blanket_allow_suppressions() {
     for (name, source) in [
         ("src/cli/mod.rs", include_str!("../src/cli/mod.rs")),
         ("src/crypto/mod.rs", include_str!("../src/crypto/mod.rs")),
-        ("src/provider/mod.rs", include_str!("../src/provider/mod.rs")),
+        (
+            "src/provider/mod.rs",
+            include_str!("../src/provider/mod.rs"),
+        ),
     ] {
         assert!(
             !source.contains("#![allow("),
