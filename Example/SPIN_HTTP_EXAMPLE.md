@@ -34,14 +34,23 @@ sequenceDiagram
 
 ## 2. Starting the Spin Service
 
-### A) Build the Spin WASI Component
+`spin/spin.toml` mounts only the encrypted container (`Example/db_config.wcfg`) and contains no hardcoded keys or plaintext configuration. The master key is injected at runtime via `spin up --env`.
+
+### A) Prepare Demo Secrets and Encrypted Container
+```bash
+export WASM_CONFIG_MASTER_KEY="$(openssl rand -hex 32)"
+export CLIENT_HMAC_SECRET="$(openssl rand -hex 32)"
+python3 Example/query_db_config.py   # renders the template and writes encrypted Example/db_config.wcfg
+```
+
+### B) Build the Spin WASI Component
 ```bash
 cargo build --bin wasm_config_provider_spin --target wasm32-wasip2 --release
 ```
 
-### B) Launch the Spin Service
+### C) Launch the Spin Service
 ```bash
-spin up --file spin/spin.toml
+spin up --file spin/spin.toml --env WASM_CONFIG_MASTER_KEY="$WASM_CONFIG_MASTER_KEY"
 ```
 
 By default, the service listens on `http://127.0.0.1:3000`.
@@ -51,7 +60,7 @@ By default, the service listens on `http://127.0.0.1:3000`.
 ## 3. Querying via `curl`
 
 ### Step 1: Compute Token for the Client
-For client `python_db_app` with secret `4f8b2c19a7d3e605112233445566778899aabbccddeeff00123456789abcdef0`:
+Use the same `CLIENT_HMAC_SECRET` that was injected when generating the container (see section 2):
 
 ```bash
 # Generate token via CLI (or compute locally via HMAC-SHA256):
@@ -60,7 +69,7 @@ TOKEN=$(wasmtime run target/wasm32-wasip2/release/wasm_config-mgr.wasm \
   --client python_db_app \
   --section database \
   --key password \
-  --hmac-secret 4f8b2c19a7d3e605112233445566778899aabbccddeeff00123456789abcdef0)
+  --hmac-secret "$CLIENT_HMAC_SECRET")
 
 echo "$TOKEN"
 # Example: hmac:python_db_app:783ccc054de425b3fbe56286...
@@ -104,11 +113,12 @@ Here is a concise Python script querying the HTTP endpoint and unsealing the val
 ```python
 import hashlib
 import hmac
+import os
 import requests
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 CLIENT_ID = "python_db_app"
-CLIENT_SECRET = bytes.fromhex("4f8b2c19a7d3e605112233445566778899aabbccddeeff00123456789abcdef0")
+CLIENT_SECRET = bytes.fromhex(os.environ["CLIENT_HMAC_SECRET"])
 
 # 1. Compute HMAC token locally
 msg = f"wasm-config-mgr:v1:{CLIENT_ID}:database:password".encode("utf-8")

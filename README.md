@@ -145,7 +145,7 @@ endpoint = "https://logs.internal.example.com/ingest"
 Pass the master key (32 bytes / 64 hex characters) via environment variable `WASM_CONFIG_MASTER_KEY` (or `--raw-key` / `--key-file`):
 
 ```bash
-export WASM_CONFIG_MASTER_KEY="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+export WASM_CONFIG_MASTER_KEY="<64-hex-character-master-key>"
 
 # Using wasmtime (capability-based: grant current directory access)
 wasmtime run --dir=. --env WASM_CONFIG_MASTER_KEY \
@@ -299,9 +299,9 @@ wasmtime run --env DATABASE_PASSWORD \
 The directory [`./Example`](Example/) contains a runnable end-to-end example demonstrating how a Python application encrypts, authorizedly queries, and unseals database configurations in process memory:
 
 - **[`Example/README.md`](Example/README.md) / [`Example/README_de.md`](Example/README_de.md):** Detailed walkthrough and sequence diagram.
-- **[`Example/db_config.ini`](Example/db_config.ini):** Example INI with `[__policy__]` rules for `python_db_app` (`allow = database.*`), a `[database]` section, and a protected `[admin]` section.
+- **[`Example/db_config.ini`](Example/db_config.ini):** Non-production template with `[__policy__]` rules for `python_db_app` (`allow = database.*`), a `[database]` section, a protected `[admin]` section, and `__...__` secret placeholders.
 - **[`Example/query_db_config.py`](Example/query_db_config.py):** Python script that:
-  1. Encrypts `Example/db_config.ini` to `Example/db_config.wcfg` (AES-256-GCM),
+  1. Renders the template with ephemeral or environment-provided demo secrets and encrypts it to `Example/db_config.wcfg` (AES-256-GCM),
   2. Computes HMAC-SHA256 request tokens for each database parameter,
   3. Queries end-to-end sealed environment variables (`DB_PASSWORD=wcfg-sealed:v1:hmac:...`) via `wasm_config-mgr get` into `os.environ`,
   4. Unseals values directly in Python RAM (`unseal_in_memory_python` via AES-256-GCM + AAD verification), and
@@ -331,13 +331,18 @@ world config-provider {
 ```
 
 ### 2. Fermyon Spin HTTP Service (`spin/spin.toml`)
-The Spin micro-vault HTTP service runs on top of `wasi:http` and listens for queries on `/v1/config/get`:
+The Spin micro-vault HTTP service runs on top of `wasi:http` and listens for queries on `/v1/config/get`. The manifest mounts only the encrypted container (`Example/db_config.wcfg`) and injects the master key at runtime; no plaintext configuration or hardcoded keys are bundled:
 ```bash
+# Prepare demo secrets and the encrypted container (writes Example/db_config.wcfg)
+export WASM_CONFIG_MASTER_KEY="$(openssl rand -hex 32)"
+export CLIENT_HMAC_SECRET="$(openssl rand -hex 32)"
+python3 Example/query_db_config.py
+
 # Build the Spin WASI Preview 2 component
 cargo build --bin wasm_config_provider_spin --target wasm32-wasip2 --release
 
-# Run with Fermyon Spin
-spin up --file spin/spin.toml
+# Run with Fermyon Spin and inject the master key at runtime
+spin up --file spin/spin.toml --env WASM_CONFIG_MASTER_KEY="$WASM_CONFIG_MASTER_KEY"
 ```
 
 #### Querying via HTTP:
