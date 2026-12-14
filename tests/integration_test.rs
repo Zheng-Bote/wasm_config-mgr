@@ -69,6 +69,127 @@ fn test_ac1_ini_parsing_and_validation() {
     ));
 }
 
+// wasm-config-mgr AC-1: Sonderzeichen, Steuerzeichen und Leerzeichen werden beim Serialisieren verlustfrei escaped (parse(serialize(doc)) == doc).
+#[test]
+fn test_ac1_ini_serialize_escapes_and_roundtrip_special_values() {
+    let ini = r#"
+[section]
+multiline = "line1\nline2\r\tindented"
+quotes = "he said \"hi\" and \\ backslash"
+single_quoted = ' keep me '
+comment_chars = "value # ; with spaces"
+leading_and_trailing = "  padded  "
+starts_with_quote = "\"leading quote"
+apostrophe = "it's fine"
+"#;
+
+    let doc = IniDocument::parse(ini).expect("INI with escaped values should parse");
+    assert_eq!(
+        doc.get("section", "multiline"),
+        Some("line1\nline2\r\tindented")
+    );
+    assert_eq!(
+        doc.get("section", "quotes"),
+        Some("he said \"hi\" and \\ backslash")
+    );
+    assert_eq!(doc.get("section", "single_quoted"), Some(" keep me "));
+    assert_eq!(
+        doc.get("section", "comment_chars"),
+        Some("value # ; with spaces")
+    );
+    assert_eq!(
+        doc.get("section", "leading_and_trailing"),
+        Some("  padded  ")
+    );
+    assert_eq!(
+        doc.get("section", "starts_with_quote"),
+        Some("\"leading quote")
+    );
+    assert_eq!(doc.get("section", "apostrophe"), Some("it's fine"));
+
+    let serialized = doc.serialize();
+    assert!(serialized.contains("\\n"));
+    assert!(serialized.contains("\\r"));
+    assert!(serialized.contains("\\t"));
+    assert!(serialized.contains("\\\""));
+
+    let reparsed = IniDocument::parse(&serialized)
+        .expect("serialized INI with escaped values should re-parse");
+    assert_eq!(doc, reparsed);
+}
+
+// wasm-config-mgr AC-1: Doppelte Schlüssel innerhalb einer Sektion werden als Syntaxfehler mit Zeilennummer abgelehnt.
+#[test]
+fn test_ac1_ini_rejects_duplicate_key() {
+    let err = IniDocument::parse("[db]\nhost = a\nport = 1\nhost = b\n")
+        .expect_err("duplicate key must be rejected");
+    match &err {
+        IniError::SyntaxError { line, message } => {
+            assert_eq!(*line, 4);
+            assert!(
+                message.contains("duplicate key `host`"),
+                "unexpected message: {message}"
+            );
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+// wasm-config-mgr AC-1: Doppelte Sektionen (inkl. [__policy__]) werden als Syntaxfehler mit Zeilennummer abgelehnt.
+#[test]
+fn test_ac1_ini_rejects_duplicate_section() {
+    let err = IniDocument::parse(
+        "[__policy__]\nclient.a.allow = *.*\n\n[db]\nhost = x\n[__policy__]\nclient.b.allow = *.*\n",
+    )
+    .expect_err("duplicate [__policy__] section must be rejected");
+    match &err {
+        IniError::SyntaxError { line, message } => {
+            assert_eq!(*line, 6);
+            assert!(
+                message.contains("duplicate section `[__policy__]`"),
+                "unexpected message: {message}"
+            );
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+
+    let err = IniDocument::parse("[db]\nhost = x\n[db]\nport = 1\n")
+        .expect_err("duplicate section must be rejected");
+    match &err {
+        IniError::SyntaxError { line, message } => {
+            assert_eq!(*line, 3);
+            assert!(
+                message.contains("duplicate section `[db]`"),
+                "unexpected message: {message}"
+            );
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+// wasm-config-mgr AC-1: Rohe Steuerzeichen in Werten werden abgelehnt; nur Escape-Sequenzen sind zulässig.
+#[test]
+fn test_ac1_ini_rejects_raw_control_characters() {
+    for bad in [
+        "[s]\nk = \"bad\u{0007}value\"\n",
+        "[s]\nk = 'bad\u{0001}value'\n",
+        "[s]\nk = bad\u{0007}value\n",
+        "[s]\nk = \"bad\tvalue\"\n",
+    ] {
+        let err = IniDocument::parse(bad).expect_err("raw control character must be rejected");
+        match &err {
+            IniError::SyntaxError { line, message } => {
+                assert_eq!(*line, 2);
+                assert!(
+                    message.contains("control character"),
+                    "unexpected message: {message}"
+                );
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+}
+
 // wasm-config-mgr AC-2: The program encrypts an INI file using AES-256-GCM (optionally using a 256-bit raw key or an Argon2id passphrase) and decrypts it without data loss.
 #[test]
 fn test_ac2_aes256_gcm_roundtrip_raw_and_argon2id() {

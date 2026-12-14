@@ -71,8 +71,14 @@ impl IniDocument {
                         message: "nested brackets in section header".to_string(),
                     });
                 }
+                if sections.contains_key(sec_name) {
+                    return Err(IniError::SyntaxError {
+                        line: line_num,
+                        message: format!("duplicate section `[{sec_name}]`"),
+                    });
+                }
                 current_section = Some(sec_name.to_string());
-                sections.entry(sec_name.to_string()).or_default();
+                sections.insert(sec_name.to_string(), BTreeMap::new());
                 continue;
             }
 
@@ -99,10 +105,14 @@ impl IniDocument {
             }
 
             let value = Self::parse_value(raw_val.trim(), line_num)?;
-            sections
-                .entry(sec.clone())
-                .or_default()
-                .insert(key.to_string(), value);
+            let section_entries = sections.entry(sec.clone()).or_default();
+            if section_entries.contains_key(key) {
+                return Err(IniError::SyntaxError {
+                    line: line_num,
+                    message: format!("duplicate key `{key}` in section `[{sec}]`"),
+                });
+            }
+            section_entries.insert(key.to_string(), value);
         }
 
         Ok(Self { sections })
@@ -138,11 +148,23 @@ impl IniDocument {
                                 });
                             }
                         }
+                    } else if c.is_control() {
+                        return Err(IniError::SyntaxError {
+                            line: line_num,
+                            message: "raw control character in value; use an escape sequence"
+                                .to_string(),
+                        });
                     } else {
                         out.push(c);
                     }
                 }
                 return Ok(out);
+            }
+            if inner.chars().any(char::is_control) {
+                return Err(IniError::SyntaxError {
+                    line: line_num,
+                    message: "raw control character in single-quoted value".to_string(),
+                });
             }
             return Ok(inner.to_string());
         }
@@ -161,6 +183,12 @@ impl IniDocument {
                 clean = val[..i].trim_end();
                 break;
             }
+        }
+        if clean.chars().any(char::is_control) {
+            return Err(IniError::SyntaxError {
+                line: line_num,
+                message: "raw control character in value; use an escape sequence".to_string(),
+            });
         }
         Ok(clean.to_string())
     }
@@ -187,13 +215,23 @@ impl IniDocument {
                 out.push_str(" = ");
                 if v.contains('#')
                     || v.contains(';')
-                    || v.starts_with(' ')
-                    || v.ends_with(' ')
+                    || v.contains('\'')
                     || v.contains('"')
+                    || v.contains('\\')
+                    || v.chars().any(char::is_control)
+                    || v.trim() != v
                 {
-                    let escaped = v.replace('\\', "\\\\").replace('"', "\\\"");
                     out.push('"');
-                    out.push_str(&escaped);
+                    for c in v.chars() {
+                        match c {
+                            '\\' => out.push_str("\\\\"),
+                            '"' => out.push_str("\\\""),
+                            '\n' => out.push_str("\\n"),
+                            '\r' => out.push_str("\\r"),
+                            '\t' => out.push_str("\\t"),
+                            other => out.push(other),
+                        }
+                    }
                     out.push_str("\"\n");
                 } else {
                     out.push_str(v);
