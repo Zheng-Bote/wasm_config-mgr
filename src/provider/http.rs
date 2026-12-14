@@ -11,7 +11,6 @@ pub const MAX_REQUEST_BODY_BYTES: usize = 16 * 1024;
 /// Request payload for `POST /v1/config/get`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigGetRequest {
-    pub container_path: String,
     pub section: String,
     pub key: String,
     pub env_name: String,
@@ -64,6 +63,13 @@ pub fn parse_get_request_json(json_str: &str) -> Result<ConfigGetRequest, String
         .as_object()
         .ok_or_else(|| "request body must be a JSON object".to_string())?;
 
+    if object.contains_key("container_path") {
+        return Err(
+            "field `container_path` is not allowed; the container path is server-configured"
+                .to_string(),
+        );
+    }
+
     let optional_string = |field: &str| -> Result<Option<String>, String> {
         match object.get(field) {
             None | Some(serde_json::Value::Null) => Ok(None),
@@ -72,8 +78,6 @@ pub fn parse_get_request_json(json_str: &str) -> Result<ConfigGetRequest, String
         }
     };
 
-    let container_path =
-        optional_string("container_path")?.unwrap_or_else(|| "Example/db_config.wcfg".to_string());
     let section = optional_string("section")?
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "Missing required field `section`".to_string())?;
@@ -89,7 +93,6 @@ pub fn parse_get_request_json(json_str: &str) -> Result<ConfigGetRequest, String
     };
 
     Ok(ConfigGetRequest {
-        container_path,
         section,
         key,
         env_name,
@@ -110,7 +113,7 @@ fn status_for_provider_error(err: &ProviderError) -> u16 {
             CliError::InvalidArgs(_) | CliError::InvalidEnvName(_) | CliError::UnsafeEnvValue,
         ) => 400,
         ProviderError::Query(CliError::Io(_) | CliError::Ini(_) | CliError::Crypto(_))
-        | ProviderError::ContainerRead { .. }
+        | ProviderError::ContainerRead
         | ProviderError::MissingMasterKey(_)
         | ProviderError::InvalidMasterKey(_)
         | ProviderError::InvalidSecretHex(_)
@@ -129,28 +132,23 @@ pub fn handle_http_request(
     body: &str,
 ) -> HttpResponse {
     handle_http_request_inner(method, uri, headers, body, |req, token| {
-        ConfigProvider::get_sealed(
-            &req.container_path,
-            &req.section,
-            &req.key,
-            token,
-            &req.env_name,
-            None,
-        )
+        ConfigProvider::get_sealed(&req.section, &req.key, token, &req.env_name, None)
     })
 }
 
-/// Same handler with an explicit master key (avoids process-global environment access in tests/embeddings).
+/// Same handler with an explicit master key and server-configured container path
+/// (avoids process-global environment access in tests/embeddings).
 pub fn handle_http_request_with_key_material(
     method: &str,
     uri: &str,
     headers: &[(String, String)],
     body: &str,
+    container_path: &str,
     key_material: &KeyMaterial,
 ) -> HttpResponse {
     handle_http_request_inner(method, uri, headers, body, |req, token| {
         ConfigProvider::get_sealed_with_key_material(
-            &req.container_path,
+            container_path,
             &req.section,
             &req.key,
             token,

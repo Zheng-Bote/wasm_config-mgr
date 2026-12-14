@@ -148,7 +148,6 @@ fn test_cli_key_resolution_edge_cases() {
     assert!(missing.to_string().contains("no encryption key provided"));
 
     let missing_env = ConfigProvider::get_sealed(
-        "nonexistent.wcfg",
         "section",
         "key",
         "token",

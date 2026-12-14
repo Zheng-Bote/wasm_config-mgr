@@ -15,11 +15,28 @@ wit_bindgen::generate!({
     generate_all
 });
 
+pub const CONTAINER_PATH_ENV: &str = "WASM_CONFIG_CONTAINER_PATH";
+pub const DEFAULT_CONTAINER_PATH: &str = "Example/db_config.wcfg";
+
+/// Resolves the server-configured container path, falling back to the default when unset/empty.
+pub fn resolve_container_path(configured: Option<&str>) -> String {
+    configured
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(DEFAULT_CONTAINER_PATH)
+        .to_string()
+}
+
+/// Returns the server-configured container path for HTTP/WIT providers.
+pub fn configured_container_path() -> String {
+    resolve_container_path(std::env::var(CONTAINER_PATH_ENV).ok().as_deref())
+}
+
 /// Typed errors from the provider layer, mapped to HTTP status codes by the HTTP adapter.
 #[derive(Debug, Error)]
 pub enum ProviderError {
-    #[error("Failed to read container `{path}`: {reason}")]
-    ContainerRead { path: String, reason: String },
+    #[error("Failed to read configured container")]
+    ContainerRead,
     #[error("Environment variable `{0}` not set")]
     MissingMasterKey(String),
     #[error("Invalid master key: {0}")]
@@ -35,9 +52,8 @@ pub enum ProviderError {
 pub struct ConfigProvider;
 
 impl ConfigProvider {
-    /// In-memory or component-level retrieval of a sealed configuration value.
+    /// Retrieves a sealed configuration value using the server-configured container path.
     pub fn get_sealed(
-        container_path: &str,
         section: &str,
         key: &str,
         token: &str,
@@ -51,8 +67,9 @@ impl ConfigProvider {
         );
         let key_material = KeyMaterial::from_raw_str(&master_key_str)
             .map_err(|e| ProviderError::InvalidMasterKey(e.to_string()))?;
+        let container_path = configured_container_path();
         Self::get_sealed_with_key_material(
-            container_path,
+            &container_path,
             section,
             key,
             token,
@@ -61,7 +78,10 @@ impl ConfigProvider {
         )
     }
 
-    /// Retrieves a sealed configuration value using an explicitly provided master key.
+    /// Retrieves a sealed configuration value using an explicitly provided master key and path.
+    ///
+    /// This is the trusted in-process embedding API; HTTP and WIT providers resolve
+    /// the container path server-side via `WASM_CONFIG_CONTAINER_PATH`.
     ///
     /// No container/key cache is kept by design: every call re-reads and
     /// re-authenticates the container so rotation takes effect immediately and
@@ -74,11 +94,7 @@ impl ConfigProvider {
         env_name: &str,
         key_material: &KeyMaterial,
     ) -> Result<String, ProviderError> {
-        let container_bytes =
-            fs::read(container_path).map_err(|e| ProviderError::ContainerRead {
-                path: container_path.to_string(),
-                reason: e.to_string(),
-            })?;
+        let container_bytes = fs::read(container_path).map_err(|_| ProviderError::ContainerRead)?;
 
         let assignment = query_sealed_env(
             &container_bytes,
@@ -127,22 +143,13 @@ impl ConfigProvider {
 #[cfg(feature = "wit-bindgen")]
 impl exports::wasm_config::provider::reader::Guest for ConfigProvider {
     fn get_sealed(
-        container_path: String,
         section: String,
         key: String,
         token: String,
         env_name: String,
     ) -> Result<String, String> {
         let token = Zeroizing::new(token);
-        Self::get_sealed(
-            &container_path,
-            &section,
-            &key,
-            token.as_str(),
-            &env_name,
-            None,
-        )
-        .map_err(|e| e.to_string())
+        Self::get_sealed(&section, &key, token.as_str(), &env_name, None).map_err(|e| e.to_string())
     }
 
     fn unseal_hmac(

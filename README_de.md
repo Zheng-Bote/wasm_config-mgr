@@ -326,7 +326,7 @@ Andere WASI Preview 2 Komponenten können `wasm_config-mgr` direkt In-Process ü
 package wasm-config:provider@0.1.0;
 
 interface reader {
-    get-sealed: func(container-path: string, section: string, key: string, token: string, env-name: string) -> result<string, string>;
+    get-sealed: func(section: string, key: string, token: string, env-name: string) -> result<string, string>;
     unseal-hmac: func(sealed-value: string, client-id: string, section: string, key: string, env-name: string, secret-hex: string) -> result<string, string>;
 }
 
@@ -336,7 +336,7 @@ world config-provider {
 ```
 
 ### 2. Fermyon Spin HTTP Service (`spin/spin.toml`)
-Der Spin Micro-Vault HTTP Service exportiert `wasi:http/incoming-handler@0.2.12` über die leichtgewichtigen `wasip2`-Bindings (keine `spin-sdk`-Abhängigkeit), nutzt `handle_http_request` aus `src/provider/http.rs` wieder und beantwortet Anfragen unter `/v1/config/get`. Das Manifest bindet nur den verschlüsselten Container (`Example/db_config.wcfg`) ein und injiziert den Master-Key zur Laufzeit; es werden keine Klartext-Konfigurationen oder festen Schlüssel mitgeliefert:
+Der Spin Micro-Vault HTTP Service exportiert `wasi:http/incoming-handler@0.2.12` über die leichtgewichtigen `wasip2`-Bindings (keine `spin-sdk`-Abhängigkeit), nutzt `handle_http_request` aus `src/provider/http.rs` wieder und beantwortet Anfragen unter `/v1/config/get`. Das Manifest bindet nur den verschlüsselten Container (`Example/db_config.wcfg`) ein und injiziert den Master-Key zur Laufzeit; es werden keine Klartext-Konfigurationen oder festen Schlüssel mitgeliefert. Der Container-Pfad wird serverseitig über `WASM_CONFIG_CONTAINER_PATH` konfiguriert (Default `Example/db_config.wcfg`); Clients können kein `container_path` senden, Requests damit werden mit HTTP 400 abgelehnt:
 ```bash
 # Demo-Secrets und verschlüsselten Container vorbereiten (schreibt Example/db_config.wcfg)
 export WASM_CONFIG_MASTER_KEY="$(openssl rand -hex 32)"
@@ -356,7 +356,6 @@ curl -X POST http://127.0.0.1:3000/v1/config/get \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "container_path": "Example/db_config.wcfg",
     "section": "database",
     "key": "password",
     "env_name": "DB_PASSWORD"
@@ -371,7 +370,7 @@ Antwort:
 }
 ```
 
-Fehler liefern JSON `{"status":"error","code":<http_status>,"message":"..."}` mit HTTP 400 (ungültiges JSON/Request), 401 (Authentifizierung), 403 (Policy), 404 (Eintrag fehlt), 405 (Methode), 413 (Body > 16 KiB) oder 500 (intern). Request-Bodies werden immer als striktes JSON geparst; `Content-Type: application/json` wird empfohlen, aber nicht erzwungen.
+Fehler liefern JSON `{"status":"error","code":<http_status>,"message":"..."}` mit HTTP 400 (ungültiges JSON/Request, inklusive vom Request übergebenem `container_path`), 401 (Authentifizierung), 403 (Policy), 404 (Eintrag fehlt), 405 (Methode), 413 (Body > 16 KiB) oder 500 (intern, ohne Container-Pfade preiszugeben). Request-Bodies werden immer als striktes JSON geparst; `Content-Type: application/json` wird empfohlen, aber nicht erzwungen.
 
 ---
 

@@ -20,7 +20,7 @@ Setzt das PRD `docs/prd/http-handler-robustness.md` um.
 
 1. **JSON-Parsing/Ausgabe (`src/provider/http.rs`):**
    - `serde_json = "1.0.157"` wird als direkte Abhängigkeit genutzt.
-   - `parse_get_request_json` deserialisiert in `serde_json::Value`, prüft Objekttyp, Pflichtfelder (`section`, `key`) und Feldtypen; optionale Felder (`container_path`, `env_name`) werden typisiert validiert. Unbekannte Felder bleiben ignorierbar.
+   - `parse_get_request_json` deserialisiert in `serde_json::Value`, prüft Objekttyp, Pflichtfelder (`section`, `key`) und Feldtypen; das optionale Feld `env_name` wird typisiert validiert. `container_path` ist nicht erlaubt und wird abgelehnt (siehe `container-path-hardening`). Unbekannte Felder bleiben ignorierbar.
    - `HttpResponse::error_json` und Erfolgsantworten werden mit `serde_json::json!` serialisiert, sodass alle Sonder- und Steuerzeichen gültig escaped sind.
 2. **Typisierte Fehler (`src/provider/mod.rs`):**
    - `ProviderError` ersetzt `Result<String, String>` in `ConfigProvider::get_sealed`/`unseal_hmac`; Varianten für Container-Lese-Fehler, fehlenden/ungültigen Master-Key, `CliError`-Fehler, ungültiges Secret-Hex und Unseal-Fehler.
