@@ -62,6 +62,10 @@ impl ConfigProvider {
     }
 
     /// Retrieves a sealed configuration value using an explicitly provided master key.
+    ///
+    /// No container/key cache is kept by design: every call re-reads and
+    /// re-authenticates the container so rotation takes effect immediately and
+    /// no decrypted configuration or derived key material lingers in memory.
     pub fn get_sealed_with_key_material(
         container_path: &str,
         section: &str,

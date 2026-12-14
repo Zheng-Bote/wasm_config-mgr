@@ -96,6 +96,8 @@ cargo build --release
 # Artefakt: target/release/wasm_config-mgr
 ```
 
+Release-Builds nutzen `[profile.release]` mit `lto = true`, `codegen-units = 1` und `strip = true`, um die WASM-/native Artefaktgröße zu reduzieren.
+
 ---
 
 ## Beispiel-INI mit Policy-Manifest
@@ -421,6 +423,8 @@ Jede verschlüsselte Datei besitzt einen 34 Byte langen Binärheader, der vollst
 | `22..34` | 12 Bytes | `Nonce` | 96-Bit kryptografisch zufälliger AES-GCM Nonce |
 | `34..N` | variabel | `Ciphertext` | AES-256-GCM verschlüsselter INI-Payload |
 | `N..N+16` | 16 Bytes | `AuthTag` | 128-Bit GCM Authentication Tag über Header (AAD) + Ciphertext |
+
+KDF-Profil-Versionierung: `KDF = 0x01` bezeichnet Argon2id-Profil v1 mit `m = 19 MiB`, `t = 2`, `p = 1`. Künftige Parameteränderungen erhalten neue KDF-IDs (bzw. später eine neue Container-Version), sodass bestehende `WCFG`-v1-Container weiterhin lesbar bleiben.
 
 ---
 
