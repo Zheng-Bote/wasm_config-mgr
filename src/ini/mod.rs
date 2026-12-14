@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt;
 use thiserror::Error;
 use zeroize::Zeroizing;
 
@@ -18,17 +19,49 @@ pub enum IniError {
     InvalidPolicy { key: String, reason: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct IniDocument {
-    sections: BTreeMap<String, BTreeMap<String, String>>,
+    sections: BTreeMap<String, BTreeMap<String, Zeroizing<String>>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+impl fmt::Debug for IniDocument {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let section_keys: Vec<(&str, Vec<&str>)> = self
+            .sections
+            .iter()
+            .map(|(section, entries)| {
+                (
+                    section.as_str(),
+                    entries.keys().map(String::as_str).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        f.debug_struct("IniDocument")
+            .field("sections", &section_keys)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct ClientPolicy {
     pub client_id: String,
     pub hmac_secret: Option<Zeroizing<Vec<u8>>>,
     pub ed25519_pubkey: Option<[u8; 32]>,
     pub allowed_patterns: Vec<String>,
+}
+
+impl fmt::Debug for ClientPolicy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClientPolicy")
+            .field("client_id", &self.client_id)
+            .field(
+                "hmac_secret",
+                &self.hmac_secret.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("ed25519_pubkey", &self.ed25519_pubkey)
+            .field("allowed_patterns", &self.allowed_patterns)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -43,7 +76,7 @@ impl IniDocument {
 
     /// Parses an INI string into a structured `IniDocument`.
     pub fn parse(input: &str) -> Result<Self, IniError> {
-        let mut sections: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+        let mut sections: BTreeMap<String, BTreeMap<String, Zeroizing<String>>> = BTreeMap::new();
         let mut current_section: Option<String> = None;
 
         for (idx, raw_line) in input.lines().enumerate() {
@@ -112,7 +145,7 @@ impl IniDocument {
                     message: format!("duplicate key `{key}` in section `[{sec}]`"),
                 });
             }
-            section_entries.insert(key.to_string(), value);
+            section_entries.insert(key.to_string(), Zeroizing::new(value));
         }
 
         Ok(Self { sections })
@@ -197,10 +230,10 @@ impl IniDocument {
         self.sections
             .get(section)
             .and_then(|sec| sec.get(key))
-            .map(String::as_str)
+            .map(|value| value.as_str())
     }
 
-    pub fn sections(&self) -> &BTreeMap<String, BTreeMap<String, String>> {
+    pub fn sections(&self) -> &BTreeMap<String, BTreeMap<String, Zeroizing<String>>> {
         &self.sections
     }
 
@@ -211,6 +244,7 @@ impl IniDocument {
             out.push_str(section);
             out.push_str("]\n");
             for (k, v) in entries {
+                let v = v.as_str();
                 out.push_str(k);
                 out.push_str(" = ");
                 if v.contains('#')
@@ -251,11 +285,14 @@ impl IniDocument {
         };
 
         for (key, value) in policy_sec {
+            let value = value.as_str();
             let parts: Vec<&str> = key.split('.').collect();
             if parts.len() != 3 || parts[0] != "client" {
                 return Err(IniError::InvalidPolicy {
                     key: key.clone(),
-                    reason: "expected format `client.<client_id>.<hmac_secret|ed25519_pubkey|allow>`".to_string(),
+                    reason:
+                        "expected format `client.<client_id>.<hmac_secret|ed25519_pubkey|allow>`"
+                            .to_string(),
                 });
             }
             let client_id = parts[1];
@@ -288,7 +325,8 @@ impl IniDocument {
                             reason: "hmac_secret cannot be empty".to_string(),
                         });
                     }
-                    let secret_bytes = hex::decode(value).unwrap_or_else(|_| value.as_bytes().to_vec());
+                    let secret_bytes =
+                        hex::decode(value).unwrap_or_else(|_| value.as_bytes().to_vec());
                     entry.hmac_secret = Some(Zeroizing::new(secret_bytes));
                 }
                 "ed25519_pubkey" => {

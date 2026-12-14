@@ -100,7 +100,10 @@ fn test_provider_ac1_wit_interface_binding() {
         "DB_PASS",
         &secret_hex,
     );
-    assert_eq!(unsealed_res.unwrap(), "super_secure_provider_password_123");
+    assert_eq!(
+        unsealed_res.unwrap().as_str(),
+        "super_secure_provider_password_123"
+    );
 }
 
 // config-provider AC-2: Die WIT-Funktion get-sealed validiert den Zugriff gegen Token und Policy und gibt den Wert Ende-zu-Ende versiegelt zurück; unautorisierte Zugriffe liefern einen Fehler.
@@ -342,4 +345,41 @@ fn test_provider_http_request_body_size_limit() {
 
     let response = handle_http_request("POST", "/v1/config/get", &[], &oversized);
     assert_error_json(&response, 413);
+}
+
+// secret-redaction-zeroize AC-3: ConfigProvider::unseal_hmac liefert Zeroizing und leakt secret_hex nicht in Fehlern.
+#[test]
+fn test_provider_unseal_hmac_zeroizes_result_and_secret() {
+    let (wcfg_path, secret_hex, _) = setup_test_container("zeroize_ac3");
+    let secret_bytes = hex::decode(&secret_hex).unwrap();
+    let token = generate_hmac_token("test_app", "database", "password", &secret_bytes);
+
+    let sealed = ConfigProvider::get_sealed(
+        &wcfg_path.to_string_lossy(),
+        "database",
+        "password",
+        &token,
+        "DB_PASS",
+        None,
+    )
+    .expect("sealed value retrieval succeeds");
+
+    let unsealed: zeroize::Zeroizing<String> = ConfigProvider::unseal_hmac(
+        &sealed,
+        "test_app",
+        "database",
+        "password",
+        "DB_PASS",
+        &secret_hex,
+    )
+    .expect("unseal succeeds");
+    assert_eq!(unsealed.as_str(), "super_secure_provider_password_123");
+
+    let bad_secret = "zz_secret_value_not_hex_123";
+    let err = ConfigProvider::unseal_hmac(
+        &sealed, "test_app", "database", "password", "DB_PASS", bad_secret,
+    )
+    .expect_err("invalid secret hex must fail");
+    assert!(matches!(err, ProviderError::InvalidSecretHex(_)));
+    assert!(!err.to_string().contains(bad_secret));
 }

@@ -1,14 +1,12 @@
 use crate::{
-    auth::{
-        AccessToken, AuthError, authorize_entry, generate_ed25519_token, generate_hmac_token,
-    },
+    auth::{AccessToken, AuthError, authorize_entry, generate_ed25519_token, generate_hmac_token},
     crypto::{
         CryptoError, KeyMaterial, decrypt_ini, encrypt_ini, seal_value_ed25519, seal_value_hmac,
         unseal_value_ed25519, unseal_value_hmac,
     },
     ini::{IniDocument, IniError},
 };
-use std::{env, fs, path::PathBuf};
+use std::{env, fmt, fs, io::Read, path::PathBuf};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
@@ -195,7 +193,6 @@ pub fn query_encrypted_env(
     )
 }
 
-#[derive(Debug)]
 pub enum Command {
     Encrypt {
         input: PathBuf,
@@ -211,7 +208,7 @@ pub enum Command {
         input: PathBuf,
         section: String,
         key_name: String,
-        token: String,
+        token: Zeroizing<String>,
         env_name: Option<String>,
         export_prefix: bool,
         key: KeyMaterial,
@@ -232,10 +229,84 @@ pub enum Command {
     },
 }
 
-#[derive(Debug, Clone)]
+impl fmt::Debug for Command {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Encrypt { input, output, key } => f
+                .debug_struct("Encrypt")
+                .field("input", input)
+                .field("output", output)
+                .field("key", key)
+                .finish(),
+            Self::Decrypt { input, output, key } => f
+                .debug_struct("Decrypt")
+                .field("input", input)
+                .field("output", output)
+                .field("key", key)
+                .finish(),
+            Self::Get {
+                input,
+                section,
+                key_name,
+                token: _,
+                env_name,
+                export_prefix,
+                key,
+            } => f
+                .debug_struct("Get")
+                .field("input", input)
+                .field("section", section)
+                .field("key_name", key_name)
+                .field("token", &"[REDACTED]")
+                .field("env_name", env_name)
+                .field("export_prefix", export_prefix)
+                .field("key", key)
+                .finish(),
+            Self::Unseal {
+                sealed: _,
+                client_id,
+                section,
+                key_name,
+                env_name,
+                scheme_key,
+            } => f
+                .debug_struct("Unseal")
+                .field("sealed", &"[REDACTED]")
+                .field("client_id", client_id)
+                .field("section", section)
+                .field("key_name", key_name)
+                .field("env_name", env_name)
+                .field("scheme_key", scheme_key)
+                .finish(),
+            Self::Token {
+                client_id,
+                section,
+                key_name,
+                scheme_key,
+            } => f
+                .debug_struct("Token")
+                .field("client_id", client_id)
+                .field("section", section)
+                .field("key_name", key_name)
+                .field("scheme_key", scheme_key)
+                .finish(),
+        }
+    }
+}
+
+#[derive(Clone)]
 pub enum TokenKeySpec {
-    HmacSecret(Vec<u8>),
-    Ed25519Seed([u8; 32]),
+    HmacSecret(Zeroizing<Vec<u8>>),
+    Ed25519Seed(Zeroizing<[u8; 32]>),
+}
+
+impl fmt::Debug for TokenKeySpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::HmacSecret(_) => f.write_str("TokenKeySpec::HmacSecret([REDACTED])"),
+            Self::Ed25519Seed(_) => f.write_str("TokenKeySpec::Ed25519Seed([REDACTED])"),
+        }
+    }
 }
 
 fn resolve_key_material(
@@ -246,19 +317,27 @@ fn resolve_key_material(
     passphrase_env: Option<String>,
 ) -> Result<KeyMaterial, CliError> {
     if let Some(k) = raw_key {
+        let k = Zeroizing::new(k);
         return Ok(KeyMaterial::from_raw_str(&k)?);
     }
     if let Some(p) = passphrase {
         return Ok(KeyMaterial::from_passphrase(p)?);
     }
     if let Some(path) = key_file {
-        let content = fs::read_to_string(path)?;
+        let content = if path.as_os_str() == "-" {
+            let mut buf = Zeroizing::new(String::new());
+            std::io::stdin().read_to_string(&mut buf)?;
+            buf
+        } else {
+            Zeroizing::new(fs::read_to_string(path)?)
+        };
         return Ok(KeyMaterial::from_raw_str(content.trim())?);
     }
     let k_env_name = key_env.as_deref().unwrap_or(DEFAULT_MASTER_KEY_ENV);
     if let Ok(val) = env::var(k_env_name)
         && !val.trim().is_empty()
     {
+        let val = Zeroizing::new(val);
         return Ok(KeyMaterial::from_raw_str(&val)?);
     }
     let p_env_name = passphrase_env.as_deref().unwrap_or(DEFAULT_PASSPHRASE_ENV);
@@ -278,15 +357,23 @@ fn resolve_token_key_spec(
     ed25519_seed: Option<String>,
 ) -> Result<TokenKeySpec, CliError> {
     if let Some(sec) = hmac_secret {
-        let bytes = hex::decode(&sec).unwrap_or_else(|_| sec.into_bytes());
+        let sec = Zeroizing::new(sec);
+        let bytes =
+            Zeroizing::new(hex::decode(sec.as_str()).unwrap_or_else(|_| sec.as_bytes().to_vec()));
         Ok(TokenKeySpec::HmacSecret(bytes))
     } else if let Some(seed_hex) = ed25519_seed {
-        let bytes = hex::decode(&seed_hex).map_err(|_| {
-            CliError::InvalidArgs("--ed25519-privkey must be 64 hex chars".into())
-        })?;
-        let arr: [u8; 32] = bytes.try_into().map_err(|_| {
-            CliError::InvalidArgs("--ed25519-privkey must be 32 bytes".into())
-        })?;
+        let seed_hex = Zeroizing::new(seed_hex);
+        let bytes =
+            Zeroizing::new(hex::decode(seed_hex.as_str()).map_err(|_| {
+                CliError::InvalidArgs("--ed25519-privkey must be 64 hex chars".into())
+            })?);
+        if bytes.len() != 32 {
+            return Err(CliError::InvalidArgs(
+                "--ed25519-privkey must be 32 bytes".into(),
+            ));
+        }
+        let mut arr = Zeroizing::new([0u8; 32]);
+        arr.copy_from_slice(&bytes);
         Ok(TokenKeySpec::Ed25519Seed(arr))
     } else {
         Err(CliError::InvalidArgs(
@@ -389,7 +476,7 @@ pub fn parse_cli_args(args: &[String]) -> Result<Command, CliError> {
                 input,
                 section,
                 key_name,
-                token,
+                token: Zeroizing::new(token),
                 env_name,
                 export_prefix,
                 key,
@@ -479,7 +566,7 @@ pub fn execute_command(cmd: Command) -> Result<Option<String>, CliError> {
             let env_line = query_sealed_env(
                 &container,
                 &key,
-                &token,
+                token.as_str(),
                 &section,
                 &key_name,
                 env_name.as_deref(),
@@ -513,7 +600,7 @@ pub fn execute_command(cmd: Command) -> Result<Option<String>, CliError> {
         } => {
             let tok = match scheme_key {
                 TokenKeySpec::HmacSecret(sec) => {
-                    generate_hmac_token(&client_id, &section, &key_name, &sec)
+                    generate_hmac_token(&client_id, &section, &key_name, sec.as_slice())
                 }
                 TokenKeySpec::Ed25519Seed(seed) => {
                     generate_ed25519_token(&client_id, &section, &key_name, &seed)
@@ -536,9 +623,15 @@ pub fn usage() -> String {
         "KEY_OPTIONS:\n",
         "  --raw-key <hex|base64>        Direct 256-bit AES master key\n",
         "  --passphrase <str>            Passphrase derived with Argon2id\n",
-        "  --key-file <path>             Path to file containing 256-bit key\n",
+        "  --key-file <path>             Path to file containing 256-bit key ('-' reads stdin)\n",
         "  --key-env <ENV>               Env var with 256-bit key (default: WASM_CONFIG_MASTER_KEY)\n",
-        "  --passphrase-env <ENV>        Env var with passphrase (default: WASM_CONFIG_PASSPHRASE)\n"
+        "  --passphrase-env <ENV>        Env var with passphrase (default: WASM_CONFIG_PASSPHRASE)\n\n",
+        "SECURITY:\n",
+        "  Secrets passed as command-line flags (--raw-key, --passphrase, --token,\n",
+        "  --hmac-secret, --ed25519-privkey) may be visible in process listings (ps)\n",
+        "  and shell history. Prefer environment variables (WASM_CONFIG_MASTER_KEY,\n",
+        "  WASM_CONFIG_PASSPHRASE, WASM_CONFIG_TOKEN), --key-file <path>, or\n",
+        "  --key-file - (stdin).\n"
     )
     .to_string()
 }
