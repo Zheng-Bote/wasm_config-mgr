@@ -1,5 +1,5 @@
 use crate::ini::{ClientPolicy, IniDocument, POLICY_SECTION, PolicyManifest};
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
@@ -75,9 +75,27 @@ impl std::fmt::Debug for AuthorizedEntry<'_> {
     }
 }
 
+/// Escapes `%` and `:` in a context field so colon-joined canonical strings stay unambiguous.
+fn encode_context_component(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '%' => out.push_str("%25"),
+            ':' => out.push_str("%3A"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 /// Builds the canonical message signed by a client requesting `(section, key)`.
 pub fn canonical_request_message(client_id: &str, section: &str, key: &str) -> String {
-    format!("wasm-config-mgr:v1:{client_id}:{section}:{key}")
+    format!(
+        "wasm-config-mgr:v1:{}:{}:{}",
+        encode_context_component(client_id),
+        encode_context_component(section),
+        encode_context_component(key)
+    )
 }
 
 /// Generates an HMAC-SHA256 authorization token for `(client_id, section, key)`.
@@ -202,7 +220,7 @@ pub fn authorize_entry<'a>(
                 .map_err(|_| AuthError::InvalidSignature(client_id.to_string()))?;
             let sig = Signature::from_bytes(signature);
             verifying_key
-                .verify(msg.as_bytes(), &sig)
+                .verify_strict(msg.as_bytes(), &sig)
                 .map_err(|_| AuthError::InvalidSignature(client_id.to_string()))?;
         }
     }

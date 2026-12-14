@@ -1,11 +1,18 @@
 use ed25519_dalek::SigningKey;
 use wasm_config_mgr::{
-    auth::{AuthError, generate_ed25519_token, generate_hmac_token},
+    auth::{
+        AuthError, authorize_entry, canonical_request_message, generate_ed25519_token,
+        generate_hmac_token,
+    },
     cli::{
         CliError, TokenKeySpec, format_env_output, query_encrypted_env, query_sealed_env,
         unseal_env_value, validate_env_name,
     },
-    crypto::{CryptoError, HEADER_LEN, KeyMaterial, decrypt_ini, encrypt_ini},
+    crypto::{
+        CryptoError, HEADER_LEN, KeyMaterial, SEALED_PREFIX_ED25519, SEALED_PREFIX_HMAC,
+        decrypt_ini, encrypt_ini, seal_value_ed25519, seal_value_hmac, unseal_value_ed25519,
+        unseal_value_hmac,
+    },
     ini::{IniDocument, IniError},
 };
 use zeroize::Zeroizing;
@@ -594,4 +601,164 @@ fn test_ac7_end_to_end_response_sealing_no_plaintext_on_stdout() {
     ));
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+// ed25519-sealing-hardening AC-1: Small-Order-/Identity-Punkte als Client-Pubkey oder ephemeres R werden abgelehnt.
+#[test]
+fn test_ed25519_sealing_rejects_small_order_and_identity_points() {
+    let mut identity = [0u8; 32];
+    identity[0] = 1;
+    let zero_point = [0u8; 32];
+
+    for bad_pubkey in [identity, zero_point] {
+        let result = seal_value_ed25519("value", &bad_pubkey, "client", "section", "key", "ENV");
+        assert!(
+            matches!(result, Err(CryptoError::InvalidKey(_))),
+            "small-order client public key must be rejected: {result:?}"
+        );
+    }
+
+    let seed = [42u8; 32];
+    let bad_ephemeral_r_token = format!(
+        "{SEALED_PREFIX_ED25519}{}:{}:{}",
+        hex::encode(identity),
+        hex::encode([0u8; 12]),
+        hex::encode([0u8; 16])
+    );
+    let result = unseal_value_ed25519(
+        &bad_ephemeral_r_token,
+        &seed,
+        "client",
+        "section",
+        "key",
+        "ENV",
+    );
+    assert!(
+        matches!(result, Err(CryptoError::InvalidSealedFormat(_))),
+        "small-order ephemeral R must be rejected: {result:?}"
+    );
+}
+
+// ed25519-sealing-hardening AC-2: Ed25519-Tokenprüfung nutzt verify_strict und lehnt ungültige Signaturen ab.
+#[test]
+fn test_ed25519_authorization_rejects_invalid_signature_strictly() {
+    let valid_seed = [42u8; 32];
+    let signing_key = SigningKey::from_bytes(&valid_seed);
+    let pubkey_hex = hex::encode(signing_key.verifying_key().to_bytes());
+    let doc = IniDocument::parse(&sample_ini_with_policy(&pubkey_hex)).expect("valid INI");
+    let manifest = doc.extract_policy().expect("valid policy");
+
+    let forged_seed = [7u8; 32];
+    let forged_token = generate_ed25519_token("audit_worker", "logging", "endpoint", &forged_seed);
+    let result = authorize_entry(&doc, &manifest, &forged_token, "logging", "endpoint");
+    assert!(matches!(
+        result,
+        Err(AuthError::InvalidSignature(client)) if client == "audit_worker"
+    ));
+}
+
+// ed25519-sealing-hardening AC-3: Kolon-/Prozent-Identifikatoren kollidieren nicht in Auth-Message, AAD oder Key-Info.
+#[test]
+fn test_canonical_contexts_are_unambiguous_for_colon_identifiers() {
+    assert_eq!(
+        canonical_request_message("client", "database", "password"),
+        "wasm-config-mgr:v1:client:database:password"
+    );
+    assert_ne!(
+        canonical_request_message("client", "sec:one", "key"),
+        canonical_request_message("client", "sec", "one:key")
+    );
+
+    let secret = b"0123456789abcdef0123456789abcdef";
+    assert_ne!(
+        generate_hmac_token("client", "sec:one", "key", secret),
+        generate_hmac_token("client", "sec", "one:key", secret)
+    );
+
+    let sealed_hmac = seal_value_hmac("value", secret, "client", "sec:one", "key", "ENV")
+        .expect("valid HMAC sealing");
+    assert!(sealed_hmac.starts_with(SEALED_PREFIX_HMAC));
+    assert!(matches!(
+        unseal_value_hmac(&sealed_hmac, secret, "client", "sec", "one:key", "ENV"),
+        Err(CryptoError::AuthenticationFailed)
+    ));
+    assert_eq!(
+        unseal_value_hmac(&sealed_hmac, secret, "client", "sec:one", "key", "ENV")
+            .expect("correct context unseals")
+            .as_str(),
+        "value"
+    );
+
+    let seed = [42u8; 32];
+    let signing_key = SigningKey::from_bytes(&seed);
+    let pubkey = signing_key.verifying_key().to_bytes();
+    let sealed_ed = seal_value_ed25519("value", &pubkey, "client", "sec:one", "key", "ENV")
+        .expect("valid Ed25519 sealing");
+    assert!(sealed_ed.starts_with(SEALED_PREFIX_ED25519));
+    assert!(matches!(
+        unseal_value_ed25519(&sealed_ed, &seed, "client", "sec", "one:key", "ENV"),
+        Err(CryptoError::AuthenticationFailed)
+    ));
+    assert_eq!(
+        unseal_value_ed25519(&sealed_ed, &seed, "client", "sec:one", "key", "ENV")
+            .expect("correct context unseals")
+            .as_str(),
+        "value"
+    );
+}
+
+// ed25519-sealing-hardening AC-4: HMAC- und Ed25519-Roundtrip bleibt mit dem bestehenden v1-Format funktional.
+#[test]
+fn test_sealing_v1_format_roundtrip_compatibility() {
+    let hmac_secret = b"0123456789abcdef0123456789abcdef";
+    let sealed_hmac = seal_value_hmac(
+        "secret-value",
+        hmac_secret,
+        "client",
+        "database",
+        "password",
+        "DB_PASSWORD",
+    )
+    .expect("HMAC sealing");
+    assert!(sealed_hmac.starts_with("wcfg-sealed:v1:hmac:"));
+    assert_eq!(
+        unseal_value_hmac(
+            &sealed_hmac,
+            hmac_secret,
+            "client",
+            "database",
+            "password",
+            "DB_PASSWORD"
+        )
+        .expect("HMAC unsealing")
+        .as_str(),
+        "secret-value"
+    );
+
+    let seed = [42u8; 32];
+    let signing_key = SigningKey::from_bytes(&seed);
+    let pubkey = signing_key.verifying_key().to_bytes();
+    let sealed_ed = seal_value_ed25519(
+        "secret-value",
+        &pubkey,
+        "client",
+        "database",
+        "password",
+        "DB_PASSWORD",
+    )
+    .expect("Ed25519 sealing");
+    assert!(sealed_ed.starts_with("wcfg-sealed:v1:ed25519:"));
+    assert_eq!(
+        unseal_value_ed25519(
+            &sealed_ed,
+            &seed,
+            "client",
+            "database",
+            "password",
+            "DB_PASSWORD"
+        )
+        .expect("Ed25519 unsealing")
+        .as_str(),
+        "secret-value"
+    );
 }

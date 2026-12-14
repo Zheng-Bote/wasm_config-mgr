@@ -5,7 +5,9 @@ use aes_gcm::{
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use curve25519_dalek::{
-    constants::ED25519_BASEPOINT_POINT, edwards::CompressedEdwardsY, scalar::Scalar,
+    constants::ED25519_BASEPOINT_POINT,
+    edwards::{CompressedEdwardsY, EdwardsPoint},
+    scalar::Scalar,
 };
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256, Sha512};
@@ -215,8 +217,37 @@ pub fn decrypt_ini(
     Ok(Zeroizing::new(text.to_string()))
 }
 
+/// Encodes one canonical context field injectively while keeping ordinary identifiers unchanged.
+///
+/// `%` and `:` are escaped so that joining fields with `:` cannot collide
+/// (for example `("a:b", "c")` vs `("a", "b:c")`).
+fn encode_context_component(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '%' => out.push_str("%25"),
+            ':' => out.push_str("%3A"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn encode_context_fields(client_id: &str, section: &str, key: &str, env_name: &str) -> String {
+    format!(
+        "{}:{}:{}:{}",
+        encode_context_component(client_id),
+        encode_context_component(section),
+        encode_context_component(key),
+        encode_context_component(env_name)
+    )
+}
+
 fn build_seal_aad(client_id: &str, section: &str, key: &str, env_name: &str) -> String {
-    format!("wasm-config-mgr:seal-aad:v1:{client_id}:{section}:{key}:{env_name}")
+    format!(
+        "wasm-config-mgr:seal-aad:v1:{}",
+        encode_context_fields(client_id, section, key, env_name)
+    )
 }
 
 fn derive_hmac_seal_key(
@@ -226,7 +257,10 @@ fn derive_hmac_seal_key(
     key: &str,
     env_name: &str,
 ) -> Zeroizing<[u8; 32]> {
-    let info = format!("wasm-config-mgr:seal-key:v1:{client_id}:{section}:{key}:{env_name}");
+    let info = format!(
+        "wasm-config-mgr:seal-key:v1:{}",
+        encode_context_fields(client_id, section, key, env_name)
+    );
     let mut mac = <HmacSha256 as Mac>::new_from_slice(client_secret).expect("HMAC key valid");
     mac.update(info.as_bytes());
     let result = mac.finalize().into_bytes();
@@ -317,6 +351,15 @@ pub fn unseal_value_hmac(
     Ok(Zeroizing::new(text.to_string()))
 }
 
+fn decompress_non_small_order_point(bytes: &[u8; 32]) -> Option<EdwardsPoint> {
+    let point = CompressedEdwardsY(*bytes).decompress()?;
+    if point.is_small_order() {
+        None
+    } else {
+        Some(point)
+    }
+}
+
 fn derive_ed25519_shared_seal_key(
     shared_point_bytes: &[u8; 32],
     ephemeral_r_bytes: &[u8; 32],
@@ -331,7 +374,7 @@ fn derive_ed25519_shared_seal_key(
     hasher.update(shared_point_bytes);
     hasher.update(ephemeral_r_bytes);
     hasher.update(client_pubkey_bytes);
-    hasher.update(format!("{client_id}:{section}:{key}:{env_name}").as_bytes());
+    hasher.update(encode_context_fields(client_id, section, key, env_name).as_bytes());
     let digest = hasher.finalize();
     let mut out = Zeroizing::new([0u8; 32]);
     out.copy_from_slice(&digest);
@@ -347,9 +390,9 @@ pub fn seal_value_ed25519(
     key: &str,
     env_name: &str,
 ) -> Result<String, CryptoError> {
-    let client_point = CompressedEdwardsY(*client_pubkey_bytes)
-        .decompress()
-        .ok_or_else(|| CryptoError::InvalidKey("invalid Ed25519 public key point".into()))?;
+    let client_point = decompress_non_small_order_point(client_pubkey_bytes).ok_or_else(|| {
+        CryptoError::InvalidKey("invalid or small-order Ed25519 public key point".into())
+    })?;
 
     let mut random_scalar_bytes = Zeroizing::new([0u8; 64]);
     getrandom::getrandom(&mut *random_scalar_bytes).map_err(|_| CryptoError::RngFailure)?;
@@ -358,7 +401,13 @@ pub fn seal_value_ed25519(
     // Ephemeral public point R = r * B, Shared secret point S = (8 * r) * A (cofactor-cleared)
     let r_clear = r * Scalar::from(8u8);
     let ephemeral_r = (ED25519_BASEPOINT_POINT * r_clear).compress().to_bytes();
-    let shared_s = Zeroizing::new((client_point * r_clear).compress().to_bytes());
+    let shared_point = client_point * r_clear;
+    if shared_point.is_small_order() {
+        return Err(CryptoError::InvalidKey(
+            "derived Ed25519 shared point is invalid".into(),
+        ));
+    }
+    let shared_s = Zeroizing::new(shared_point.compress().to_bytes());
 
     let seal_key = derive_ed25519_shared_seal_key(
         &shared_s,
@@ -421,10 +470,11 @@ pub fn unseal_value_ed25519(
     let ephemeral_r_bytes: [u8; 32] = ephemeral_r_vec
         .try_into()
         .map_err(|_| CryptoError::InvalidSealedFormat("ephemeral R must be 32 bytes".into()))?;
-    let ephemeral_point = CompressedEdwardsY(ephemeral_r_bytes)
-        .decompress()
-        .ok_or_else(|| {
-            CryptoError::InvalidSealedFormat("invalid ephemeral Edwards point".into())
+    let ephemeral_point =
+        decompress_non_small_order_point(&ephemeral_r_bytes).ok_or_else(|| {
+            CryptoError::InvalidSealedFormat(
+                "invalid or small-order ephemeral Edwards point".into(),
+            )
         })?;
 
     let nonce_vec = hex::decode(parts[1])
@@ -447,7 +497,13 @@ pub fn unseal_value_ed25519(
     let a = Scalar::from_bytes_mod_order(*clamped);
 
     let client_pubkey_bytes = (ED25519_BASEPOINT_POINT * a).compress().to_bytes();
-    let shared_s = Zeroizing::new((ephemeral_point * a).compress().to_bytes());
+    let shared_point = ephemeral_point * a;
+    if shared_point.is_small_order() {
+        return Err(CryptoError::InvalidSealedFormat(
+            "derived Ed25519 shared point is invalid".into(),
+        ));
+    }
+    let shared_s = Zeroizing::new(shared_point.compress().to_bytes());
 
     let seal_key = derive_ed25519_shared_seal_key(
         &shared_s,
