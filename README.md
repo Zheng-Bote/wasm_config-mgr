@@ -439,6 +439,13 @@ This project is developed and validated under **Spec-Driven Development (`sdd`)*
 - **Tech Spec:** [`docs/design/wasm-config-mgr.md`](docs/design/wasm-config-mgr.md)
 - **Implementation Plan:** [`docs/plans/wasm-config-mgr.md`](docs/plans/wasm-config-mgr.md)
 
+### Continuous Integration
+
+`.github/workflows/ci.yml` runs on pushes to `main`, pull requests, and manual dispatch:
+
+- Rust job: `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test --all-targets --all-features`, WASI check (`RUSTFLAGS="-D warnings"`, `wasm32-wasip2`, `--features wit-bindgen`) and WASI Clippy.
+- Security job: `cargo audit` and `cargo deny check` using the policy in `deny.toml`.
+
 ### Running Automated Tests and SDD Gates
 
 ```bash

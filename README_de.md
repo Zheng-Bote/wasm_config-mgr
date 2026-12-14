@@ -440,6 +440,13 @@ Dieses Projekt wird nach **Spec-Driven Development (`sdd`)** im Profil `standard
 - **Tech Spec:** [`docs/design/wasm-config-mgr.md`](docs/design/wasm-config-mgr.md)
 - **Umsetzungsplan:** [`docs/plans/wasm-config-mgr.md`](docs/plans/wasm-config-mgr.md)
 
+### Kontinuierliche Integration (CI)
+
+`.github/workflows/ci.yml` läuft bei Pushes auf `main`, Pull Requests und manuellem Dispatch:
+
+- Rust-Job: `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test --all-targets --all-features`, WASI-Check (`RUSTFLAGS="-D warnings"`, `wasm32-wasip2`, `--features wit-bindgen`) und WASI-Clippy.
+- Security-Job: `cargo audit` und `cargo deny check` mit der Policy in `deny.toml`.
+
 ### Automatisierte Tests und SDD-Gates ausführen
 
 ```bash
