@@ -256,16 +256,16 @@ fn resolve_key_material(
         return Ok(KeyMaterial::from_raw_str(content.trim())?);
     }
     let k_env_name = key_env.as_deref().unwrap_or(DEFAULT_MASTER_KEY_ENV);
-    if let Ok(val) = env::var(k_env_name) {
-        if !val.trim().is_empty() {
-            return Ok(KeyMaterial::from_raw_str(&val)?);
-        }
+    if let Ok(val) = env::var(k_env_name)
+        && !val.trim().is_empty()
+    {
+        return Ok(KeyMaterial::from_raw_str(&val)?);
     }
     let p_env_name = passphrase_env.as_deref().unwrap_or(DEFAULT_PASSPHRASE_ENV);
-    if let Ok(val) = env::var(p_env_name) {
-        if !val.is_empty() {
-            return Ok(KeyMaterial::from_passphrase(val)?);
-        }
+    if let Ok(val) = env::var(p_env_name)
+        && !val.is_empty()
+    {
+        return Ok(KeyMaterial::from_passphrase(val)?);
     }
 
     Err(CliError::InvalidArgs(format!(

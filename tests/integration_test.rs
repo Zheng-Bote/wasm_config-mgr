@@ -248,7 +248,7 @@ fn test_ac3_tamper_and_wrong_key_detection() {
     // Tampered AAD header byte (e.g., salt byte in header) fails authentication
     let mut tampered_header = container.clone();
     tampered_header[10] ^= 0x01;
-    assert!(HEADER_LEN > 10);
+    const { assert!(HEADER_LEN > 10) };
     assert_eq!(
         decrypt_ini(&tampered_header, &key1),
         Err(CryptoError::AuthenticationFailed)

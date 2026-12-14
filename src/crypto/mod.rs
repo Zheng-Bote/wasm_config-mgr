@@ -70,21 +70,21 @@ impl KeyMaterial {
     /// Parses a raw 256-bit key from hex (64 chars), Base64 (44 chars), or exact 32 raw bytes.
     pub fn from_raw_str(raw: &str) -> Result<Self, CryptoError> {
         let trimmed = raw.trim();
-        if trimmed.len() == 64 {
-            if let Ok(bytes) = hex::decode(trimmed) {
-                let arr: [u8; 32] = bytes
-                    .try_into()
-                    .map_err(|_| CryptoError::InvalidKey("expected 32 bytes".to_string()))?;
-                return Ok(Self::RawKey(Zeroizing::new(arr)));
-            }
+        if trimmed.len() == 64
+            && let Ok(bytes) = hex::decode(trimmed)
+        {
+            let arr: [u8; 32] = bytes
+                .try_into()
+                .map_err(|_| CryptoError::InvalidKey("expected 32 bytes".to_string()))?;
+            return Ok(Self::RawKey(Zeroizing::new(arr)));
         }
-        if let Ok(bytes) = BASE64.decode(trimmed) {
-            if bytes.len() == 32 {
-                let arr: [u8; 32] = bytes.try_into().unwrap();
-                return Ok(Self::RawKey(Zeroizing::new(arr)));
-            }
+        if let Ok(bytes) = BASE64.decode(trimmed)
+            && bytes.len() == 32
+        {
+            let arr: [u8; 32] = bytes.try_into().unwrap();
+            return Ok(Self::RawKey(Zeroizing::new(arr)));
         }
-        if trimmed.as_bytes().len() == 32 {
+        if trimmed.len() == 32 {
             let arr: [u8; 32] = trimmed.as_bytes().try_into().unwrap();
             return Ok(Self::RawKey(Zeroizing::new(arr)));
         }
@@ -358,8 +358,8 @@ pub fn seal_value_ed25519(
 
     // Ephemeral public point R = r * B, Shared secret point S = (8 * r) * A (cofactor-cleared)
     let r_clear = r * Scalar::from(8u8);
-    let ephemeral_r = (&ED25519_BASEPOINT_POINT * &r_clear).compress().to_bytes();
-    let shared_s = Zeroizing::new((&client_point * &r_clear).compress().to_bytes());
+    let ephemeral_r = (ED25519_BASEPOINT_POINT * r_clear).compress().to_bytes();
+    let shared_s = Zeroizing::new((client_point * r_clear).compress().to_bytes());
 
     let seal_key = derive_ed25519_shared_seal_key(
         &shared_s,
@@ -445,8 +445,8 @@ pub fn unseal_value_ed25519(
     clamped[31] |= 64;
     let a = Scalar::from_bytes_mod_order(*clamped);
 
-    let client_pubkey_bytes = (&ED25519_BASEPOINT_POINT * &a).compress().to_bytes();
-    let shared_s = Zeroizing::new((&ephemeral_point * &a).compress().to_bytes());
+    let client_pubkey_bytes = (ED25519_BASEPOINT_POINT * a).compress().to_bytes();
+    let shared_s = Zeroizing::new((ephemeral_point * a).compress().to_bytes());
 
     let seal_key = derive_ed25519_shared_seal_key(
         &shared_s,

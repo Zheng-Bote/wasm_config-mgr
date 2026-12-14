@@ -1,11 +1,21 @@
+use std::sync::{
+    Once,
+    atomic::{AtomicUsize, Ordering},
+};
 use wasm_config_mgr::{
     auth::generate_hmac_token,
     crypto::{KeyMaterial, encrypt_ini},
     provider::{ConfigProvider, http::handle_http_request},
 };
 
-fn setup_test_container() -> (std::path::PathBuf, String, String) {
-    let tmp_dir = std::env::temp_dir().join("wasm_config_provider_test");
+fn setup_test_container(test_name: &str) -> (std::path::PathBuf, String, String) {
+    static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+    static ENV_INIT: Once = Once::new();
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "wasm_config_provider_test_{}_{test_name}_{id}",
+        std::process::id()
+    ));
     let _ = std::fs::create_dir_all(&tmp_dir);
     let ini_path = tmp_dir.join("test.ini");
     let wcfg_path = tmp_dir.join("test.wcfg");
@@ -29,10 +39,10 @@ password = "super_secure_provider_password_123"
     let encrypted = encrypt_ini(&std::fs::read_to_string(&ini_path).unwrap(), &key).unwrap();
     std::fs::write(&wcfg_path, encrypted).unwrap();
 
-    // Set master key in environment
-    unsafe {
+    // Set master key in environment once (all tests use the same test key)
+    ENV_INIT.call_once(|| unsafe {
         std::env::set_var("WASM_CONFIG_MASTER_KEY", master_key_hex);
-    }
+    });
 
     (wcfg_path, client_secret_hex.to_string(), master_key_hex.to_string())
 }
@@ -40,7 +50,7 @@ password = "super_secure_provider_password_123"
 // config-provider AC-1: Das WIT-Interface wasm-config:provider/reader@0.1.0 wird definiert und exportiert Funktionen get-sealed und unseal.
 #[test]
 fn test_provider_ac1_wit_interface_binding() {
-    let (wcfg_path, secret_hex, _) = setup_test_container();
+    let (wcfg_path, secret_hex, _) = setup_test_container("ac1");
     let secret_bytes = hex::decode(&secret_hex).unwrap();
     let token = generate_hmac_token("test_app", "database", "password", &secret_bytes);
 
@@ -71,7 +81,7 @@ fn test_provider_ac1_wit_interface_binding() {
 // config-provider AC-2: Die WIT-Funktion get-sealed validiert den Zugriff gegen Token und Policy und gibt den Wert Ende-zu-Ende versiegelt zurück; unautorisierte Zugriffe liefern einen Fehler.
 #[test]
 fn test_provider_ac2_get_sealed_and_unseal() {
-    let (wcfg_path, secret_hex, _) = setup_test_container();
+    let (wcfg_path, secret_hex, _) = setup_test_container("ac2");
     let secret_bytes = hex::decode(&secret_hex).unwrap();
 
     // 1. Invalid signature token -> error
@@ -103,7 +113,7 @@ fn test_provider_ac2_get_sealed_and_unseal() {
 // config-provider AC-3: Der Spin-HTTP-Endpunkt verarbeitet POST /v1/config/get mit Authorization: Bearer <token> und JSON-Body und antwortet mit HTTP 200 und JSON.
 #[test]
 fn test_provider_ac3_http_success_response() {
-    let (wcfg_path, secret_hex, _) = setup_test_container();
+    let (wcfg_path, secret_hex, _) = setup_test_container("ac3");
     let secret_bytes = hex::decode(&secret_hex).unwrap();
     let token = generate_hmac_token("test_app", "database", "password", &secret_bytes);
 
@@ -124,7 +134,7 @@ fn test_provider_ac3_http_success_response() {
 // config-provider AC-4: Der Spin-HTTP-Endpunkt lehnt ungültige Tokens oder unautorisierte Schlüssel mit HTTP 401/403 und einer JSON-Fehlermeldung ohne Klartext-Leaks ab.
 #[test]
 fn test_provider_ac4_http_unauthorized_rejection() {
-    let (wcfg_path, _, _) = setup_test_container();
+    let (wcfg_path, _, _) = setup_test_container("ac4");
 
     // 1. Missing Authorization header -> HTTP 401
     let body = format!(
