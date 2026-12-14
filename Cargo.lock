@@ -707,6 +707,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
+name = "wasip2"
+version = "2.0.2+wasi-0.2.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad7eb71e168b7ad03817c21e86a33b3a30f776f9d4ec9a5ca8eceb6546026d63"
+dependencies = [
+ "wit-bindgen",
+]
+
+[[package]]
 name = "wasm-encoder"
 version = "0.264.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -745,6 +754,7 @@ dependencies = [
  "subtle",
  "tempfile",
  "thiserror",
+ "wasip2",
  "wit-bindgen",
  "zeroize",
 ]
