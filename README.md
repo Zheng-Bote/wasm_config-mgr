@@ -325,7 +325,7 @@ Other WASI Preview 2 components can consume `wasm_config-mgr` directly in-proces
 package wasm-config:provider@0.1.0;
 
 interface reader {
-    get-sealed: func(container-path: string, section: string, key: string, token: string, env-name: string) -> result<string, string>;
+    get-sealed: func(section: string, key: string, token: string, env-name: string) -> result<string, string>;
     unseal-hmac: func(sealed-value: string, client-id: string, section: string, key: string, env-name: string, secret-hex: string) -> result<string, string>;
 }
 
@@ -335,7 +335,7 @@ world config-provider {
 ```
 
 ### 2. Fermyon Spin HTTP Service (`spin/spin.toml`)
-The Spin micro-vault HTTP service exports `wasi:http/incoming-handler@0.2.12` via the lightweight `wasip2` bindings (no `spin-sdk` dependency), reuses `handle_http_request` from `src/provider/http.rs`, and listens for queries on `/v1/config/get`. The manifest mounts only the encrypted container (`Example/db_config.wcfg`) and injects the master key at runtime; no plaintext configuration or hardcoded keys are bundled:
+The Spin micro-vault HTTP service exports `wasi:http/incoming-handler@0.2.12` via the lightweight `wasip2` bindings (no `spin-sdk` dependency), reuses `handle_http_request` from `src/provider/http.rs`, and listens for queries on `/v1/config/get`. The manifest mounts only the encrypted container (`Example/db_config.wcfg`) and injects the master key at runtime; no plaintext configuration or hardcoded keys are bundled. The container path is configured server-side via `WASM_CONFIG_CONTAINER_PATH` (default `Example/db_config.wcfg`); clients cannot supply `container_path` and requests containing it are rejected with HTTP 400:
 ```bash
 # Prepare demo secrets and the encrypted container (writes Example/db_config.wcfg)
 export WASM_CONFIG_MASTER_KEY="$(openssl rand -hex 32)"
@@ -355,7 +355,6 @@ curl -X POST http://127.0.0.1:3000/v1/config/get \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "container_path": "Example/db_config.wcfg",
     "section": "database",
     "key": "password",
     "env_name": "DB_PASSWORD"
@@ -370,7 +369,7 @@ Response:
 }
 ```
 
-Errors return JSON `{"status":"error","code":<http_status>,"message":"..."}` with HTTP 400 (invalid JSON/request), 401 (authentication), 403 (policy), 404 (missing entry), 405 (method), 413 (body > 16 KiB), or 500 (internal). Request bodies are always parsed as strict JSON; `Content-Type: application/json` is recommended but not enforced.
+Errors return JSON `{"status":"error","code":<http_status>,"message":"..."}` with HTTP 400 (invalid JSON/request, including any request-supplied `container_path`), 401 (authentication), 403 (policy), 404 (missing entry), 405 (method), 413 (body > 16 KiB), or 500 (internal, without exposing container paths). Request bodies are always parsed as strict JSON; `Content-Type: application/json` is recommended but not enforced.
 
 ---
 

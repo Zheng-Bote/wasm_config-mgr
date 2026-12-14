@@ -18,7 +18,7 @@ sequenceDiagram
 
     Note over Client,Spin: 1. Autorisierter HTTP POST Request
     Client->>Client: Berechnet HMAC-Token für 'database.password'
-    Client->>Spin: POST /v1/config/get<br/>Header: Authorization: Bearer hmac:python_db_app:<sig><br/>Body: {"container_path":"Example/db_config.wcfg","section":"database","key":"password","env_name":"DB_PASSWORD"}
+    Client->>Spin: POST /v1/config/get<br/>Header: Authorization: Bearer hmac:python_db_app:<sig><br/>Body: {"section":"database","key":"password","env_name":"DB_PASSWORD"}
 
     Note over Spin,Vault: 2. Entschlüsselung, Autorisierung & Response Sealing
     Spin->>Vault: Liest und authentifiziert Container
@@ -36,7 +36,7 @@ sequenceDiagram
 
 ## 2. Starten des Spin-Dienstes
 
-`spin/spin.toml` bindet ausschließlich den verschlüsselten Container (`Example/db_config.wcfg`) ein und enthält keine fest hinterlegten Schlüssel oder Klartext-Konfiguration. Der Master-Key wird zur Laufzeit über `spin up --env` injiziert.
+`spin/spin.toml` bindet ausschließlich den verschlüsselten Container (`Example/db_config.wcfg`) ein und enthält keine fest hinterlegten Schlüssel oder Klartext-Konfiguration. Der Master-Key wird zur Laufzeit über `spin up --env` injiziert. Der Container-Pfad wird serverseitig konfiguriert (`WASM_CONFIG_CONTAINER_PATH`, Default `Example/db_config.wcfg`); Clients können kein `container_path` im Request-Body senden.
 
 ### A) Demo-Secrets und verschlüsselten Container vorbereiten
 ```bash
@@ -83,7 +83,6 @@ curl -i -X POST http://127.0.0.1:3000/v1/config/get \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "container_path": "Example/db_config.wcfg",
     "section": "database",
     "key": "password",
     "env_name": "DB_PASSWORD"
@@ -132,7 +131,6 @@ resp = requests.post(
     "http://127.0.0.1:3000/v1/config/get",
     headers={"Authorization": f"Bearer {token}"},
     json={
-        "container_path": "Example/db_config.wcfg",
         "section": "database",
         "key": "password",
         "env_name": "DB_PASSWORD",
@@ -163,7 +161,7 @@ print(f"Erfolgreich entsiegelt: {db_password}")
 - **Fehlendes Token / Falsche Signatur / Unbekannter Client:** Liefert `HTTP 401 Unauthorized` mit JSON-Fehlerbody.
 - **Nicht freigegebener Key / Reservierte Policy-Sektion:** (z. B. `section: admin`, `key: root_api_token`) Liefert `HTTP 403 Forbidden` (`client is not permitted to access`).
 - **Nicht vorhandener Eintrag:** Liefert `HTTP 404 Not Found`.
-- **Ungültiges JSON oder fehlende Pflichtfelder:** Liefert `HTTP 400 Bad Request`.
+- **Ungültiges JSON, fehlende Pflichtfelder oder vom Request gesendetes `container_path`:** Liefert `HTTP 400 Bad Request`; der Container-Pfad wird serverseitig über `WASM_CONFIG_CONTAINER_PATH` konfiguriert.
 - **Zu großer Request-Body:** Bodies über 16 KiB liefern `HTTP 413 Payload Too Large`.
 - **Request-Body:** Wird immer als striktes JSON geparst; `Content-Type: application/json` wird empfohlen, aber nicht erzwungen.
 - **Manipulierter Context:** Ändert ein Angreifer `env_name` oder `section`, schlägt die Entschlüsselung im Client (`AuthenticationFailed`) fehl, da der Kontext fest als AAD in den Tag gebunden ist.

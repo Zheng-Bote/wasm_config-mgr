@@ -27,7 +27,7 @@ Setzt das PRD `docs/prd/config-provider.md` um.
    package wasm-config:provider@0.1.0;
 
    interface reader {
-       get-sealed: func(container-path: string, section: string, key: string, token: string, env-name: string) -> result<string, string>;
+       get-sealed: func(section: string, key: string, token: string, env-name: string) -> result<string, string>;
        unseal-hmac: func(sealed-value: string, client-id: string, section: string, key: string, env-name: string, secret-hex: string) -> result<string, string>;
    }
 
@@ -37,11 +37,12 @@ Setzt das PRD `docs/prd/config-provider.md` um.
    ```
 2. **Provider-Modul (`src/provider/mod.rs`):**
    Implementiert die von `wit_bindgen::generate!` erzeugten Traits und bindet die Kernfunktionen `query_sealed_env` und `unseal_env_value` an.
+   Der Container-Pfad ist serverseitig konfiguriert: `WASM_CONFIG_CONTAINER_PATH` (Default `Example/db_config.wcfg`); Clients können keinen Pfad übergeben.
 3. **Spin-HTTP-Handler (`spin/`):**
    Bietet den HTTP-Endpunkt `POST /v1/config/get`:
    - Extrahiert Token aus `Authorization: Bearer <token>` oder dem JSON-Payload.
-   - Extrahiert `section`, `key`, `env_name` aus dem JSON-Body.
-   - Ruft die Krypto-/Auth-Engine auf und liefert JSON zurück.
+   - Extrahiert `section`, `key`, `env_name` aus dem JSON-Body; `container_path` ist nicht erlaubt und wird mit HTTP 400 abgelehnt.
+   - Ruft die Krypto-/Auth-Engine mit dem serverseitig konfigurierten Container-Pfad auf und liefert JSON zurück.
 
 ## Schnittstellen & Formate
 
@@ -49,7 +50,6 @@ Setzt das PRD `docs/prd/config-provider.md` um.
 ```json
 // Request
 {
-  "container_path": "Example/db_config.wcfg",
   "section": "database",
   "key": "password",
   "env_name": "DB_PASSWORD"
