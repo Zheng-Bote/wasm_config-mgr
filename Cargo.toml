@@ -23,3 +23,6 @@ zeroize = { version = "1.9.0", features = ["derive"] }
 
 [features]
 wit-bindgen = ["dep:wit-bindgen"]
+
+[dev-dependencies]
+tempfile = "3"

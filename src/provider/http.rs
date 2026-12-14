@@ -1,6 +1,7 @@
 use crate::{
     auth::AuthError,
     cli::{CliError, derive_env_name},
+    crypto::KeyMaterial,
     provider::{ConfigProvider, ProviderError},
 };
 
@@ -127,6 +128,48 @@ pub fn handle_http_request(
     headers: &[(String, String)],
     body: &str,
 ) -> HttpResponse {
+    handle_http_request_inner(method, uri, headers, body, |req, token| {
+        ConfigProvider::get_sealed(
+            &req.container_path,
+            &req.section,
+            &req.key,
+            token,
+            &req.env_name,
+            None,
+        )
+    })
+}
+
+/// Same handler with an explicit master key (avoids process-global environment access in tests/embeddings).
+pub fn handle_http_request_with_key_material(
+    method: &str,
+    uri: &str,
+    headers: &[(String, String)],
+    body: &str,
+    key_material: &KeyMaterial,
+) -> HttpResponse {
+    handle_http_request_inner(method, uri, headers, body, |req, token| {
+        ConfigProvider::get_sealed_with_key_material(
+            &req.container_path,
+            &req.section,
+            &req.key,
+            token,
+            &req.env_name,
+            key_material,
+        )
+    })
+}
+
+fn handle_http_request_inner<F>(
+    method: &str,
+    uri: &str,
+    headers: &[(String, String)],
+    body: &str,
+    fetch: F,
+) -> HttpResponse
+where
+    F: Fn(&ConfigGetRequest, &str) -> Result<String, ProviderError>,
+{
     if method != "POST" {
         return HttpResponse::error_json(405, "Method Not Allowed (expected POST)");
     }
@@ -162,14 +205,7 @@ pub fn handle_http_request(
         Err(e) => return HttpResponse::error_json(400, &format!("Invalid JSON request: {e}")),
     };
 
-    match ConfigProvider::get_sealed(
-        &req.container_path,
-        &req.section,
-        &req.key,
-        token,
-        &req.env_name,
-        None,
-    ) {
+    match fetch(&req, token) {
         Ok(sealed_value) => {
             let json_body = serde_json::json!({
                 "status": "ok",
