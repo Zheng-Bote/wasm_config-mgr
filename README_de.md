@@ -404,6 +404,8 @@ SECURITY:
 
 Über Kommandozeilen-Flags (`--raw-key`, `--passphrase`, `--token`, `--hmac-secret`, `--ed25519-privkey`) übergebene Geheimnisse können für andere lokale Benutzer in Prozesslisten (`ps`) sichtbar sein und in der Shell-History landen. Bevorzuge Umgebungsvariablen (`WASM_CONFIG_MASTER_KEY`, `WASM_CONFIG_PASSPHRASE`, `WASM_CONFIG_TOKEN`), `--key-file <path>`/`--key-env`/`--passphrase-env` oder das Einlesen des Schlüssels über stdin via `--key-file -`. Sensible Werte im Speicher sind in `zeroize::Zeroizing` gekapselt; `Debug`-Ausgaben geheimnistragender Typen sind redigiert.
 
+Unter Unix müssen Key-Dateien Berechtigungen `0600` oder strenger besitzen (`--key-file` lehnt für Gruppe/Andere lesbare Dateien ab). Verschlüsselte Container und Klartext-Ausgaben schreibt die CLI atomar (temporäre Datei im Zielverzeichnis + Rename) mit `0600`-Rechten; unter Nicht-Unix-Plattformen wird die Berechtigungsprüfung nicht erzwungen.
+
 ---
 
 ## Binäres Containerformat (`WCFG`)

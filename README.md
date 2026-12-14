@@ -403,6 +403,8 @@ SECURITY:
 
 Secrets passed as command-line flags (`--raw-key`, `--passphrase`, `--token`, `--hmac-secret`, `--ed25519-privkey`) can be visible to other local users in process listings (`ps`) and may be captured in shell history. Prefer environment variables (`WASM_CONFIG_MASTER_KEY`, `WASM_CONFIG_PASSPHRASE`, `WASM_CONFIG_TOKEN`), `--key-file <path>`/`--key-env`/`--passphrase-env`, or reading the key from stdin via `--key-file -`. Sensitive in-memory values are wrapped in `zeroize::Zeroizing` and secret-bearing `Debug` implementations are redacted.
 
+On Unix, key files must have `0600` or stricter permissions (`--key-file` rejects group/world-accessible files). Encrypted containers and plaintext outputs written by the CLI are created atomically (temporary file in the target directory + rename) with `0600` permissions; non-Unix platforms do not enforce the permission check.
+
 ---
 
 ## Binary Container Format (`WCFG`)
