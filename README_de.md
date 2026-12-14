@@ -362,6 +362,8 @@ Antwort:
 }
 ```
 
+Fehler liefern JSON `{"status":"error","code":<http_status>,"message":"..."}` mit HTTP 400 (ungültiges JSON/Request), 401 (Authentifizierung), 403 (Policy), 404 (Eintrag fehlt), 405 (Methode), 413 (Body > 16 KiB) oder 500 (intern). Request-Bodies werden immer als striktes JSON geparst; `Content-Type: application/json` wird empfohlen, aber nicht erzwungen.
+
 ---
 
 ## CLI-Referenz

@@ -148,7 +148,10 @@ print(f"Erfolgreich entsiegelt: {db_password}")
 
 ## 5. Fehlerverhalten & Schutz vor unbefugtem Zugriff
 
-- **Fehlendes Token:** Liefert sofort `HTTP 401 Unauthorized`.
-- **Falsche Signatur:** Liefert `HTTP 401 Unauthorized` (`cryptographic token verification failed`).
-- **Nicht freigegebener Key:** (z. B. `section: admin`, `key: root_api_token`) Liefert `HTTP 403 Forbidden` (`client is not permitted to access`).
+- **Fehlendes Token / Falsche Signatur / Unbekannter Client:** Liefert `HTTP 401 Unauthorized` mit JSON-Fehlerbody.
+- **Nicht freigegebener Key / Reservierte Policy-Sektion:** (z. B. `section: admin`, `key: root_api_token`) Liefert `HTTP 403 Forbidden` (`client is not permitted to access`).
+- **Nicht vorhandener Eintrag:** Liefert `HTTP 404 Not Found`.
+- **Ungültiges JSON oder fehlende Pflichtfelder:** Liefert `HTTP 400 Bad Request`.
+- **Zu großer Request-Body:** Bodies über 16 KiB liefern `HTTP 413 Payload Too Large`.
+- **Request-Body:** Wird immer als striktes JSON geparst; `Content-Type: application/json` wird empfohlen, aber nicht erzwungen.
 - **Manipulierter Context:** Ändert ein Angreifer `env_name` oder `section`, schlägt die Entschlüsselung im Client (`AuthenticationFailed`) fehl, da der Kontext fest als AAD in den Tag gebunden ist.

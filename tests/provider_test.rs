@@ -3,10 +3,30 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 use wasm_config_mgr::{
-    auth::generate_hmac_token,
+    auth::{AuthError, generate_hmac_token},
+    cli::CliError,
     crypto::{KeyMaterial, encrypt_ini},
-    provider::{ConfigProvider, http::handle_http_request},
+    provider::{
+        ConfigProvider, ProviderError,
+        http::{HttpResponse, MAX_REQUEST_BODY_BYTES, handle_http_request, parse_get_request_json},
+    },
 };
+
+fn assert_error_json(response: &HttpResponse, expected_status: u16) {
+    assert_eq!(response.status, expected_status);
+    assert_eq!(
+        response
+            .headers
+            .first()
+            .map(|(k, v)| (k.as_str(), v.as_str())),
+        Some(("Content-Type", "application/json"))
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&response.body).expect("error response must be valid JSON");
+    assert_eq!(json["status"], "error");
+    assert_eq!(json["code"], expected_status);
+    assert!(json["message"].is_string());
+}
 
 fn setup_test_container(test_name: &str) -> (std::path::PathBuf, String, String) {
     static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
@@ -31,6 +51,7 @@ client.test_app.allow = database.*
 
 [database]
 password = "super_secure_provider_password_123"
+api-key = "api-key-value"
 "#
     );
 
@@ -44,7 +65,11 @@ password = "super_secure_provider_password_123"
         std::env::set_var("WASM_CONFIG_MASTER_KEY", master_key_hex);
     });
 
-    (wcfg_path, client_secret_hex.to_string(), master_key_hex.to_string())
+    (
+        wcfg_path,
+        client_secret_hex.to_string(),
+        master_key_hex.to_string(),
+    )
 }
 
 // config-provider AC-1: Das WIT-Interface wasm-config:provider/reader@0.1.0 wird definiert und exportiert Funktionen get-sealed und unseal.
@@ -85,7 +110,8 @@ fn test_provider_ac2_get_sealed_and_unseal() {
     let secret_bytes = hex::decode(&secret_hex).unwrap();
 
     // 1. Invalid signature token -> error
-    let invalid_token = generate_hmac_token("test_app", "database", "password", b"wrong_secret_123");
+    let invalid_token =
+        generate_hmac_token("test_app", "database", "password", b"wrong_secret_123");
     let err_sig = ConfigProvider::get_sealed(
         &wcfg_path.to_string_lossy(),
         "database",
@@ -94,8 +120,12 @@ fn test_provider_ac2_get_sealed_and_unseal() {
         "DB_PASS",
         None,
     );
-    assert!(err_sig.is_err());
-    assert!(err_sig.unwrap_err().contains("Authorization or query failed"));
+    assert!(matches!(
+        err_sig,
+        Err(ProviderError::Query(CliError::Auth(
+            AuthError::InvalidSignature(_)
+        )))
+    ));
 
     // 2. Disallowed key -> error
     let forbidden_token = generate_hmac_token("test_app", "admin", "secret", &secret_bytes);
@@ -107,7 +137,12 @@ fn test_provider_ac2_get_sealed_and_unseal() {
         "ADMIN_PASS",
         None,
     );
-    assert!(err_perm.is_err());
+    assert!(matches!(
+        err_perm,
+        Err(ProviderError::Query(CliError::Auth(
+            AuthError::AccessDenied { .. }
+        )))
+    ));
 }
 
 // config-provider AC-3: Der Spin-HTTP-Endpunkt verarbeitet POST /v1/config/get mit Authorization: Bearer <token> und JSON-Body und antwortet mit HTTP 200 und JSON.
@@ -125,9 +160,16 @@ fn test_provider_ac3_http_success_response() {
 
     let response = handle_http_request("POST", "/v1/config/get", &headers, &body);
     assert_eq!(response.status, 200);
-    assert!(response.body.contains(r#""status":"ok""#));
-    assert!(response.body.contains(r#""env_name":"DB_PASS""#));
-    assert!(response.body.contains(r#""sealed_value":"wcfg-sealed:v1:hmac:"#));
+    let json: serde_json::Value =
+        serde_json::from_str(&response.body).expect("success response must be valid JSON");
+    assert_eq!(json["status"], "ok");
+    assert_eq!(json["env_name"], "DB_PASS");
+    assert!(
+        json["sealed_value"]
+            .as_str()
+            .unwrap()
+            .starts_with("wcfg-sealed:v1:hmac:")
+    );
     assert!(!response.body.contains("super_secure_provider_password_123"));
 }
 
@@ -146,7 +188,10 @@ fn test_provider_ac4_http_unauthorized_rejection() {
     assert!(resp_no_auth.body.contains("Missing Authorization header"));
 
     // 2. Invalid Token -> HTTP 401
-    let bad_headers = vec![("Authorization".to_string(), "Bearer invalid_token".to_string())];
+    let bad_headers = vec![(
+        "Authorization".to_string(),
+        "Bearer invalid_token".to_string(),
+    )];
     let resp_bad_token = handle_http_request("POST", "/v1/config/get", &bad_headers, &body);
     assert_eq!(resp_bad_token.status, 401);
     assert!(resp_bad_token.body.contains(r#""status":"error""#));
@@ -154,4 +199,147 @@ fn test_provider_ac4_http_unauthorized_rejection() {
     // 3. Invalid HTTP Method -> HTTP 405
     let resp_method = handle_http_request("GET", "/v1/config/get", &bad_headers, &body);
     assert_eq!(resp_method.status, 405);
+}
+
+// http-handler-robustness AC-1: JSON-Requests mit Escapes, Kommas und Doppelpunkten werden korrekt geparst; ungültige Requests liefern Fehler.
+#[test]
+fn test_provider_http_parse_json_with_escapes_and_invalid_payloads() {
+    let req = parse_get_request_json(
+        r#"{"container_path":"Example\\dir,with:colon\"quoted\".wcfg","section":"db:main","key":"pass,word","env_name":"DB_PASS"}"#,
+    )
+    .expect("valid JSON with escapes, commas and colons should parse");
+    assert_eq!(req.container_path, "Example\\dir,with:colon\"quoted\".wcfg");
+    assert_eq!(req.section, "db:main");
+    assert_eq!(req.key, "pass,word");
+    assert_eq!(req.env_name, "DB_PASS");
+
+    assert!(parse_get_request_json("{not json").is_err());
+    assert!(parse_get_request_json("[]").is_err());
+    assert!(
+        parse_get_request_json(r#"{"section":"database"}"#)
+            .expect_err("missing key must fail")
+            .contains("key")
+    );
+    assert!(parse_get_request_json(r#"{"section":123,"key":"x"}"#).is_err());
+    assert!(
+        parse_get_request_json(r#"{"section":"database","key":"password","env_name":42}"#).is_err()
+    );
+}
+
+// http-handler-robustness AC-4: Fehlendes env_name wird über derive_env_name aus section und key gebildet.
+#[test]
+fn test_provider_http_default_env_name_uses_derive_env_name() {
+    let (wcfg_path, secret_hex, _) = setup_test_container("default_env");
+    let secret_bytes = hex::decode(&secret_hex).unwrap();
+    let token = generate_hmac_token("test_app", "database", "api-key", &secret_bytes);
+    let headers = vec![("Authorization".to_string(), format!("Bearer {token}"))];
+    let body = format!(
+        r#"{{"container_path":"{}","section":"database","key":"api-key"}}"#,
+        wcfg_path.to_string_lossy()
+    );
+
+    let response = handle_http_request("POST", "/v1/config/get", &headers, &body);
+    assert_eq!(response.status, 200);
+    let json: serde_json::Value =
+        serde_json::from_str(&response.body).expect("valid JSON response");
+    assert_eq!(json["env_name"], "DATABASE_API_KEY");
+    assert!(
+        json["sealed_value"]
+            .as_str()
+            .unwrap()
+            .starts_with("wcfg-sealed:v1:hmac:")
+    );
+}
+
+// http-handler-robustness AC-3: Typisierte Fehler werden auf HTTP 401/403/404/400/500 abgebildet.
+#[test]
+fn test_provider_http_status_mapping_typed_errors() {
+    let (wcfg_path, secret_hex, _) = setup_test_container("status_map");
+    let secret_bytes = hex::decode(&secret_hex).unwrap();
+    let path = wcfg_path.to_string_lossy().to_string();
+    let body = |section: &str, key: &str, env: &str| {
+        format!(
+            r#"{{"container_path":"{path}","section":"{section}","key":"{key}","env_name":"{env}"}}"#
+        )
+    };
+    let auth = |client: &str, section: &str, key: &str| {
+        vec![(
+            "Authorization".to_string(),
+            format!(
+                "Bearer {}",
+                generate_hmac_token(client, section, key, &secret_bytes)
+            ),
+        )]
+    };
+
+    // Unknown client -> 401
+    let resp = handle_http_request(
+        "POST",
+        "/v1/config/get",
+        &auth("ghost_app", "database", "password"),
+        &body("database", "password", "DB_PASS"),
+    );
+    assert_error_json(&resp, 401);
+
+    // Disallowed key -> 403
+    let resp = handle_http_request(
+        "POST",
+        "/v1/config/get",
+        &auth("test_app", "admin", "secret"),
+        &body("admin", "secret", "ADMIN_PASS"),
+    );
+    assert_error_json(&resp, 403);
+
+    // Entry not found -> 404
+    let resp = handle_http_request(
+        "POST",
+        "/v1/config/get",
+        &auth("test_app", "database", "missing"),
+        &body("database", "missing", "MISSING_VALUE"),
+    );
+    assert_error_json(&resp, 404);
+
+    // Invalid JSON request -> 400
+    let resp = handle_http_request(
+        "POST",
+        "/v1/config/get",
+        &auth("test_app", "database", "password"),
+        "{",
+    );
+    assert_error_json(&resp, 400);
+
+    // Internal provider error (missing container file) -> 500
+    let missing_body = r#"{"container_path":"/nonexistent/wasm_config_mgr_missing.wcfg","section":"database","key":"password","env_name":"DB_PASS"}"#;
+    let resp = handle_http_request(
+        "POST",
+        "/v1/config/get",
+        &auth("test_app", "database", "password"),
+        missing_body,
+    );
+    assert_error_json(&resp, 500);
+}
+
+// http-handler-robustness AC-2: Fehlerantworten escapen Anführungszeichen, Backslashes und Steuerzeichen als gültiges JSON.
+#[test]
+fn test_provider_http_error_json_escapes_special_characters() {
+    let message = "quoted \" text \\ newline\n tab\t control\u{0001}";
+    let response = HttpResponse::error_json(500, message);
+    let json: serde_json::Value =
+        serde_json::from_str(&response.body).expect("escaped error response must be valid JSON");
+    assert_eq!(json["status"], "error");
+    assert_eq!(json["code"], 500);
+    assert_eq!(json["message"], message);
+}
+
+// http-handler-robustness AC-5: Überschreitet der Request-Body das Größenlimit, antwortet der Handler mit HTTP 413.
+#[test]
+fn test_provider_http_request_body_size_limit() {
+    let oversized = format!(
+        r#"{{"section":"database","key":"password","padding":"{}"}}"#,
+        "a".repeat(MAX_REQUEST_BODY_BYTES)
+    );
+    assert!(oversized.len() > MAX_REQUEST_BODY_BYTES);
+
+    let response = handle_http_request("POST", "/v1/config/get", &[], &oversized);
+    assert_error_json(&response, 413);
 }
