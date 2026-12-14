@@ -107,12 +107,31 @@ impl KeyMaterial {
     }
 }
 
+// Versioned Argon2id parameter profile for KDF identifier 0x01.
+// Existing containers with KDF 0x01 stay readable if future profiles use new KDF IDs.
+const ARGON2ID_V1_MEMORY_KIB: u32 = 19 * 1024;
+const ARGON2ID_V1_TIME_COST: u32 = 2;
+const ARGON2ID_V1_PARALLELISM: u32 = 1;
+
+fn argon2id_params_for_kdf_id(kdf_id: u8) -> Result<Params, CryptoError> {
+    match kdf_id {
+        KDF_ARGON2ID => Params::new(
+            ARGON2ID_V1_MEMORY_KIB,
+            ARGON2ID_V1_TIME_COST,
+            ARGON2ID_V1_PARALLELISM,
+            Some(32),
+        )
+        .map_err(|e| CryptoError::KdfFailure(e.to_string())),
+        other => Err(CryptoError::UnsupportedKdf(other)),
+    }
+}
+
 fn derive_argon2id_key(
     passphrase: &str,
     salt: &[u8; SALT_LEN],
+    kdf_id: u8,
 ) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
-    let params = Params::new(19 * 1024, 2, 1, Some(32))
-        .map_err(|e| CryptoError::KdfFailure(e.to_string()))?;
+    let params = argon2id_params_for_kdf_id(kdf_id)?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let mut output = Zeroizing::new([0u8; 32]);
     argon2
@@ -131,7 +150,7 @@ pub fn encrypt_ini(plaintext: &str, key_material: &KeyMaterial) -> Result<Vec<u8
         KeyMaterial::RawKey(k) => (KDF_RAW, k.clone()),
         KeyMaterial::Passphrase(pass) => {
             getrandom::getrandom(&mut salt).map_err(|_| CryptoError::RngFailure)?;
-            let dk = derive_argon2id_key(pass, &salt)?;
+            let dk = derive_argon2id_key(pass, &salt, KDF_ARGON2ID)?;
             (KDF_ARGON2ID, dk)
         }
     };
@@ -190,7 +209,7 @@ pub fn decrypt_ini(
 
     let derived_key = match (kdf_id, key_material) {
         (KDF_RAW, KeyMaterial::RawKey(k)) => k.clone(),
-        (KDF_ARGON2ID, KeyMaterial::Passphrase(pass)) => derive_argon2id_key(pass, &salt)?,
+        (KDF_ARGON2ID, KeyMaterial::Passphrase(pass)) => derive_argon2id_key(pass, &salt, kdf_id)?,
         (KDF_RAW, KeyMaterial::Passphrase(_)) | (KDF_ARGON2ID, KeyMaterial::RawKey(_)) => {
             return Err(CryptoError::AuthenticationFailed);
         }

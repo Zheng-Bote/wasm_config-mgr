@@ -209,14 +209,20 @@ impl IniDocument {
             });
         }
 
-        // Strip inline comments (# or ;) if preceded by whitespace
-        let mut clean = val;
+        // Strip inline comments (# or ;) if preceded by whitespace (single-pass scan).
+        let mut prev_is_whitespace = false;
+        let mut comment_start = None;
         for (i, c) in val.char_indices() {
-            if (c == '#' || c == ';') && i > 0 && val[..i].ends_with(char::is_whitespace) {
-                clean = val[..i].trim_end();
+            if (c == '#' || c == ';') && i > 0 && prev_is_whitespace {
+                comment_start = Some(i);
                 break;
             }
+            prev_is_whitespace = c.is_whitespace();
         }
+        let clean = match comment_start {
+            Some(i) => val[..i].trim_end(),
+            None => val,
+        };
         if clean.chars().any(char::is_control) {
             return Err(IniError::SyntaxError {
                 line: line_num,
