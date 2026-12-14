@@ -554,7 +554,7 @@ fn test_provider_http_file_errors_do_not_leak_paths() {
 // container-path-hardening AC-3: Design-Doku, READMEs und Beispiele dokumentieren den serverseitigen Pfad-Vertrag ohne container_path im Request.
 #[test]
 fn test_container_path_hardening_docs_and_examples_updated() {
-    let design = include_str!("../docs/design/config-provider.md");
+    let design = include_str!("../docs/archive/design/config-provider.md");
     assert!(design.contains(
         "get-sealed: func(section: string, key: string, token: string, env-name: string)"
     ));

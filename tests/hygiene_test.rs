@@ -171,7 +171,7 @@ fn test_example_script_has_no_unreachable_code() {
 // test-isolation-cleanup AC-4: docs/design/config-provider.md verweist auf die realen Handler-Dateien.
 #[test]
 fn test_provider_design_doc_references_real_files() {
-    let doc = include_str!("../docs/design/config-provider.md");
+    let doc = include_str!("../docs/archive/design/config-provider.md");
     assert!(doc.contains("src/provider/http.rs"));
     assert!(!doc.contains("spin/src/lib.rs"));
 }
