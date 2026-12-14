@@ -201,7 +201,7 @@ fn test_provider_ac4_http_unauthorized_rejection() {
     assert_eq!(resp_method.status, 405);
 }
 
-// config-provider AC-3: JSON-Requests mit Escapes, Kommas und Doppelpunkten werden korrekt geparst; ungültige Requests liefern Fehler.
+// http-handler-robustness AC-1: JSON-Requests mit Escapes, Kommas und Doppelpunkten werden korrekt geparst; ungültige Requests liefern Fehler.
 #[test]
 fn test_provider_http_parse_json_with_escapes_and_invalid_payloads() {
     let req = parse_get_request_json(
@@ -226,7 +226,7 @@ fn test_provider_http_parse_json_with_escapes_and_invalid_payloads() {
     );
 }
 
-// config-provider AC-3: Fehlendes env_name wird über derive_env_name aus section und key gebildet.
+// http-handler-robustness AC-4: Fehlendes env_name wird über derive_env_name aus section und key gebildet.
 #[test]
 fn test_provider_http_default_env_name_uses_derive_env_name() {
     let (wcfg_path, secret_hex, _) = setup_test_container("default_env");
@@ -251,7 +251,7 @@ fn test_provider_http_default_env_name_uses_derive_env_name() {
     );
 }
 
-// config-provider AC-4: Typisierte Fehler werden auf HTTP 401/403/404/400/500 abgebildet.
+// http-handler-robustness AC-3: Typisierte Fehler werden auf HTTP 401/403/404/400/500 abgebildet.
 #[test]
 fn test_provider_http_status_mapping_typed_errors() {
     let (wcfg_path, secret_hex, _) = setup_test_container("status_map");
@@ -319,7 +319,7 @@ fn test_provider_http_status_mapping_typed_errors() {
     assert_error_json(&resp, 500);
 }
 
-// config-provider AC-4: Fehlerantworten escapen Anführungszeichen, Backslashes und Steuerzeichen als gültiges JSON.
+// http-handler-robustness AC-2: Fehlerantworten escapen Anführungszeichen, Backslashes und Steuerzeichen als gültiges JSON.
 #[test]
 fn test_provider_http_error_json_escapes_special_characters() {
     let message = "quoted \" text \\ newline\n tab\t control\u{0001}";
@@ -331,7 +331,7 @@ fn test_provider_http_error_json_escapes_special_characters() {
     assert_eq!(json["message"], message);
 }
 
-// config-provider AC-3: Überschreitet der Request-Body das Größenlimit, antwortet der Handler mit HTTP 413.
+// http-handler-robustness AC-5: Überschreitet der Request-Body das Größenlimit, antwortet der Handler mit HTTP 413.
 #[test]
 fn test_provider_http_request_body_size_limit() {
     let oversized = format!(
