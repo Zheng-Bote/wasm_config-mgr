@@ -334,7 +334,7 @@ world config-provider {
 ```
 
 ### 2. Fermyon Spin HTTP Service (`spin/spin.toml`)
-Der Spin Micro-Vault HTTP Service setzt auf `wasi:http` auf und beantwortet Anfragen unter `/v1/config/get`. Das Manifest bindet nur den verschlüsselten Container (`Example/db_config.wcfg`) ein und injiziert den Master-Key zur Laufzeit; es werden keine Klartext-Konfigurationen oder festen Schlüssel mitgeliefert:
+Der Spin Micro-Vault HTTP Service exportiert `wasi:http/incoming-handler@0.2.12` über die leichtgewichtigen `wasip2`-Bindings (keine `spin-sdk`-Abhängigkeit), nutzt `handle_http_request` aus `src/provider/http.rs` wieder und beantwortet Anfragen unter `/v1/config/get`. Das Manifest bindet nur den verschlüsselten Container (`Example/db_config.wcfg`) ein und injiziert den Master-Key zur Laufzeit; es werden keine Klartext-Konfigurationen oder festen Schlüssel mitgeliefert:
 ```bash
 # Demo-Secrets und verschlüsselten Container vorbereiten (schreibt Example/db_config.wcfg)
 export WASM_CONFIG_MASTER_KEY="$(openssl rand -hex 32)"

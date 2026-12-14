@@ -2,6 +2,8 @@
 
 This example demonstrates how configuration values from an encrypted INI container (`Example/db_config.wcfg`) can be queried over the **Fermyon Spin HTTP Service** and securely unsealed inside the requesting client application.
 
+`wasm_config_provider_spin` exports `wasi:http/incoming-handler@0.2.12` via `wasip2` and maps incoming requests directly to `handle_http_request` in `src/provider/http.rs` (no CGI env/stdin wrapper and no duplicated crypto/auth logic).
+
 ---
 
 ## 1. Overview & Architecture

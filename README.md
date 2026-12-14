@@ -333,7 +333,7 @@ world config-provider {
 ```
 
 ### 2. Fermyon Spin HTTP Service (`spin/spin.toml`)
-The Spin micro-vault HTTP service runs on top of `wasi:http` and listens for queries on `/v1/config/get`. The manifest mounts only the encrypted container (`Example/db_config.wcfg`) and injects the master key at runtime; no plaintext configuration or hardcoded keys are bundled:
+The Spin micro-vault HTTP service exports `wasi:http/incoming-handler@0.2.12` via the lightweight `wasip2` bindings (no `spin-sdk` dependency), reuses `handle_http_request` from `src/provider/http.rs`, and listens for queries on `/v1/config/get`. The manifest mounts only the encrypted container (`Example/db_config.wcfg`) and injects the master key at runtime; no plaintext configuration or hardcoded keys are bundled:
 ```bash
 # Prepare demo secrets and the encrypted container (writes Example/db_config.wcfg)
 export WASM_CONFIG_MASTER_KEY="$(openssl rand -hex 32)"
