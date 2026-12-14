@@ -123,7 +123,7 @@ fn test_release_profile_is_optimized_and_documented() {
     assert!(profile.contains("codegen-units = 1"));
     assert!(profile.contains("strip = true"));
 
-    let design = include_str!("../docs/design/perf-optimizations.md");
+    let design = include_str!("../docs/archive/design/perf-optimizations.md");
     assert!(design.contains("455637"));
     assert!(design.contains("387296"));
     assert!(design.contains("438934"));

@@ -435,9 +435,9 @@ Dieses Projekt wird nach **Spec-Driven Development (`sdd`)** im Profil `standard
 - **Architekturentscheidungen (ADRs):**
   - [`docs/adr/0001-wasi-aes256-architecture.md`](docs/adr/0001-wasi-aes256-architecture.md)
   - [`docs/adr/0002-response-sealing-no-plaintext-stdout.md`](docs/adr/0002-response-sealing-no-plaintext-stdout.md)
-- **Product Requirements Document (PRD):** [`docs/prd/wasm-config-mgr.md`](docs/prd/wasm-config-mgr.md) (`AC-1` bis `AC-7`)
-- **Tech Spec:** [`docs/design/wasm-config-mgr.md`](docs/design/wasm-config-mgr.md)
-- **Umsetzungsplan:** [`docs/plans/wasm-config-mgr.md`](docs/plans/wasm-config-mgr.md)
+- **Product Requirements Document (PRD):** [`docs/archive/prd/wasm-config-mgr.md`](docs/archive/prd/wasm-config-mgr.md) (`AC-1` bis `AC-7`)
+- **Tech Spec:** [`docs/archive/design/wasm-config-mgr.md`](docs/archive/design/wasm-config-mgr.md)
+- **Umsetzungsplan:** [`docs/archive/plans/wasm-config-mgr.md`](docs/archive/plans/wasm-config-mgr.md)
 
 ### Kontinuierliche Integration (CI)
 
