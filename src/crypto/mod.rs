@@ -227,8 +227,7 @@ fn derive_hmac_seal_key(
     env_name: &str,
 ) -> Zeroizing<[u8; 32]> {
     let info = format!("wasm-config-mgr:seal-key:v1:{client_id}:{section}:{key}:{env_name}");
-    let mut mac =
-        <HmacSha256 as Mac>::new_from_slice(client_secret).expect("HMAC key valid");
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(client_secret).expect("HMAC key valid");
     mac.update(info.as_bytes());
     let result = mac.finalize().into_bytes();
     let mut key_out = Zeroizing::new([0u8; 32]);
@@ -424,7 +423,9 @@ pub fn unseal_value_ed25519(
         .map_err(|_| CryptoError::InvalidSealedFormat("ephemeral R must be 32 bytes".into()))?;
     let ephemeral_point = CompressedEdwardsY(ephemeral_r_bytes)
         .decompress()
-        .ok_or_else(|| CryptoError::InvalidSealedFormat("invalid ephemeral Edwards point".into()))?;
+        .ok_or_else(|| {
+            CryptoError::InvalidSealedFormat("invalid ephemeral Edwards point".into())
+        })?;
 
     let nonce_vec = hex::decode(parts[1])
         .map_err(|_| CryptoError::InvalidSealedFormat("invalid nonce hex".into()))?;

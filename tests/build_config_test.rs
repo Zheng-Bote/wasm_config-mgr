@@ -59,6 +59,41 @@ fn test_wit_bindgen_feature_wiring() {
     assert!(provider.contains("wit_bindgen::generate!"));
 }
 
+// dependency-advisories AC-1: ed25519-dalek 3.0.0 und curve25519-dalek 5.1.0 sind gelockt; die verwundbare 4.x-Version ist entfernt.
+#[test]
+fn test_dependency_advisories_dalek_upgraded() {
+    let manifest = include_str!("../Cargo.toml");
+    assert!(manifest.contains("curve25519-dalek = \"5.1.0\""));
+    assert!(manifest.contains("ed25519-dalek = { version = \"3.0.0\""));
+
+    let lock = include_str!("../Cargo.lock");
+    assert!(lock.contains("name = \"curve25519-dalek\"\nversion = \"5.1.0\""));
+    assert!(
+        !lock.contains("name = \"curve25519-dalek\"\nversion = \"4."),
+        "vulnerable curve25519-dalek 4.x must not remain in Cargo.lock"
+    );
+}
+
+// dependency-advisories AC-2: serde/serde_core/serde_derive sind auf >= 1.0.230 aktualisiert und nicht mehr yanked.
+#[test]
+fn test_dependency_advisories_serde_not_yanked() {
+    let lock = include_str!("../Cargo.lock");
+    for package in ["serde", "serde_core", "serde_derive"] {
+        let marker = format!("name = \"{package}\"\nversion = \"");
+        let start = lock
+            .find(&marker)
+            .unwrap_or_else(|| panic!("Cargo.lock must contain {package}"))
+            + marker.len();
+        let end = start + lock[start..].find('"').expect("version must be quoted");
+        let version = &lock[start..end];
+        assert_ne!(version, "1.0.229", "{package} must not use yanked 1.0.229");
+        assert!(
+            version >= "1.0.230",
+            "{package} version {version} must be >= 1.0.230"
+        );
+    }
+}
+
 // clippy-wasi-warnings AC-4: Die KeyMaterial-Parser-Refaktorierung behält das Verhalten für Hex, Base64 und 32 Rohbytes bei.
 #[test]
 fn test_key_material_parsing_unchanged_after_lint_fixes() {
