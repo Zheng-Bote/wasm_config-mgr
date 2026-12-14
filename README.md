@@ -361,6 +361,8 @@ Response:
 }
 ```
 
+Errors return JSON `{"status":"error","code":<http_status>,"message":"..."}` with HTTP 400 (invalid JSON/request), 401 (authentication), 403 (policy), 404 (missing entry), 405 (method), 413 (body > 16 KiB), or 500 (internal). Request bodies are always parsed as strict JSON; `Content-Type: application/json` is recommended but not enforced.
+
 ---
 
 ## CLI Reference

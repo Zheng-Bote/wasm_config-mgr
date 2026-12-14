@@ -1,4 +1,11 @@
-use crate::provider::ConfigProvider;
+use crate::{
+    auth::AuthError,
+    cli::{CliError, derive_env_name},
+    provider::{ConfigProvider, ProviderError},
+};
+
+/// Maximum accepted request body size for the HTTP provider.
+pub const MAX_REQUEST_BODY_BYTES: usize = 16 * 1024;
 
 /// Request payload for `POST /v1/config/get`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,8 +41,12 @@ impl HttpResponse {
     }
 
     pub fn error_json(status: u16, message: &str) -> Self {
-        let escaped = message.replace('"', "\\\"").replace('\n', " ");
-        let body = format!(r#"{{"status":"error","code":{status},"message":"{escaped}"}}"#);
+        let body = serde_json::json!({
+            "status": "error",
+            "code": status,
+            "message": message,
+        })
+        .to_string();
         Self {
             status,
             headers: vec![("Content-Type".into(), "application/json".into())],
@@ -44,33 +55,37 @@ impl HttpResponse {
     }
 }
 
-/// Helper to parse a basic JSON string without heavy external dependencies.
+/// Parses a JSON request body with strict JSON semantics via `serde_json`.
 pub fn parse_get_request_json(json_str: &str) -> Result<ConfigGetRequest, String> {
-    let mut container_path = "Example/db_config.wcfg".to_string();
-    let mut section: Option<String> = None;
-    let mut key: Option<String> = None;
-    let mut env_name: Option<String> = None;
+    let value: serde_json::Value =
+        serde_json::from_str(json_str).map_err(|e| format!("invalid JSON: {e}"))?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| "request body must be a JSON object".to_string())?;
 
-    // Quick key-value extraction for JSON object
-    let trimmed = json_str.trim().trim_start_matches('{').trim_end_matches('}');
-    for part in trimmed.split(',') {
-        let Some((raw_k, raw_v)) = part.split_once(':') else {
-            continue;
-        };
-        let k = raw_k.trim().trim_matches('"');
-        let v = raw_v.trim().trim_matches('"');
-        match k {
-            "container_path" => container_path = v.to_string(),
-            "section" => section = Some(v.to_string()),
-            "key" => key = Some(v.to_string()),
-            "env_name" => env_name = Some(v.to_string()),
-            _ => {}
+    let optional_string = |field: &str| -> Result<Option<String>, String> {
+        match object.get(field) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(serde_json::Value::String(v)) => Ok(Some(v.clone())),
+            Some(_) => Err(format!("field `{field}` must be a string")),
         }
-    }
+    };
 
-    let section = section.ok_or_else(|| "Missing required field `section`".to_string())?;
-    let key = key.ok_or_else(|| "Missing required field `key`".to_string())?;
-    let env_name = env_name.unwrap_or_else(|| format!("{}_{}", section.to_uppercase(), key.to_uppercase()));
+    let container_path =
+        optional_string("container_path")?.unwrap_or_else(|| "Example/db_config.wcfg".to_string());
+    let section = optional_string("section")?
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Missing required field `section`".to_string())?;
+    let key = optional_string("key")?
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Missing required field `key`".to_string())?;
+    let env_name = match optional_string("env_name")? {
+        Some(name) if !name.is_empty() => name,
+        Some(_) => return Err("field `env_name` must not be empty".to_string()),
+        None => {
+            derive_env_name(&section, &key).map_err(|e| format!("invalid derived env_name: {e}"))?
+        }
+    };
 
     Ok(ConfigGetRequest {
         container_path,
@@ -80,7 +95,32 @@ pub fn parse_get_request_json(json_str: &str) -> Result<ConfigGetRequest, String
     })
 }
 
+fn status_for_provider_error(err: &ProviderError) -> u16 {
+    match err {
+        ProviderError::Query(CliError::Auth(auth_err)) => match auth_err {
+            AuthError::UnknownClient(_)
+            | AuthError::InvalidSignature(_)
+            | AuthError::MalformedToken
+            | AuthError::UnsupportedScheme(_) => 401,
+            AuthError::AccessDenied { .. } | AuthError::ReservedPolicySection => 403,
+            AuthError::EntryNotFound { .. } => 404,
+        },
+        ProviderError::Query(
+            CliError::InvalidArgs(_) | CliError::InvalidEnvName(_) | CliError::UnsafeEnvValue,
+        ) => 400,
+        ProviderError::Query(CliError::Io(_) | CliError::Ini(_) | CliError::Crypto(_))
+        | ProviderError::ContainerRead { .. }
+        | ProviderError::MissingMasterKey(_)
+        | ProviderError::InvalidMasterKey(_)
+        | ProviderError::InvalidSecretHex(_)
+        | ProviderError::Unseal(_) => 500,
+    }
+}
+
 /// Core handler for Spin / WASI HTTP incoming requests.
+///
+/// The request body is always parsed as strict JSON; a `Content-Type: application/json`
+/// header is expected from clients but not enforced for backwards compatibility.
 pub fn handle_http_request(
     method: &str,
     uri: &str,
@@ -96,13 +136,23 @@ pub fn handle_http_request(
         return HttpResponse::error_json(404, "Endpoint not found (expected /v1/config/get)");
     }
 
+    if body.len() > MAX_REQUEST_BODY_BYTES {
+        return HttpResponse::error_json(413, "Request body too large");
+    }
+
     // Extract Bearer token from headers
-    let auth_header = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Authorization"));
+    let auth_header = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("Authorization"));
     let Some((_, val)) = auth_header else {
         return HttpResponse::error_json(401, "Missing Authorization header");
     };
 
-    let token = val.trim().strip_prefix("Bearer ").map(str::trim).unwrap_or(val.trim());
+    let token = val
+        .trim()
+        .strip_prefix("Bearer ")
+        .map(str::trim)
+        .unwrap_or(val.trim());
     if token.is_empty() {
         return HttpResponse::error_json(401, "Empty bearer token");
     }
@@ -112,23 +162,26 @@ pub fn handle_http_request(
         Err(e) => return HttpResponse::error_json(400, &format!("Invalid JSON request: {e}")),
     };
 
-    match ConfigProvider::get_sealed(&req.container_path, &req.section, &req.key, token, &req.env_name, None) {
+    match ConfigProvider::get_sealed(
+        &req.container_path,
+        &req.section,
+        &req.key,
+        token,
+        &req.env_name,
+        None,
+    ) {
         Ok(sealed_value) => {
-            let json_body = format!(
-                r#"{{"status":"ok","env_name":"{}","sealed_value":"{}"}}"#,
-                req.env_name, sealed_value
-            );
+            let json_body = serde_json::json!({
+                "status": "ok",
+                "env_name": req.env_name,
+                "sealed_value": sealed_value,
+            })
+            .to_string();
             HttpResponse::ok_json(json_body)
         }
         Err(err) => {
-            let status = if err.contains("denied") || err.contains("permitted") {
-                403
-            } else if err.contains("Authorization") || err.contains("token") || err.contains("signature") {
-                401
-            } else {
-                500
-            };
-            HttpResponse::error_json(status, &err)
+            let status = status_for_provider_error(&err);
+            HttpResponse::error_json(status, &err.to_string())
         }
     }
 }

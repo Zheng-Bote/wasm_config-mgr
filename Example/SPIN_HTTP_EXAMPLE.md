@@ -148,7 +148,10 @@ print(f"Successfully unsealed: {db_password}")
 
 ## 5. Error Behavior & Security Protections
 
-- **Missing Token:** Returns `HTTP 401 Unauthorized`.
-- **Invalid Signature:** Returns `HTTP 401 Unauthorized` (`cryptographic token verification failed`).
-- **Disallowed Key:** (e.g., `section: admin`, `key: root_api_token`) Returns `HTTP 403 Forbidden` (`client is not permitted to access`).
+- **Missing Token / Invalid Signature / Unknown Client:** Returns `HTTP 401 Unauthorized` with a JSON error body.
+- **Disallowed Key / Reserved Policy Section:** (e.g., `section: admin`, `key: root_api_token`) Returns `HTTP 403 Forbidden` (`client is not permitted to access`).
+- **Missing Entry:** Returns `HTTP 404 Not Found`.
+- **Invalid JSON or Missing Required Fields:** Returns `HTTP 400 Bad Request`.
+- **Oversized Request Body:** Bodies larger than 16 KiB return `HTTP 413 Payload Too Large`.
+- **Request Body:** Always parsed as strict JSON; `Content-Type: application/json` is recommended but not required.
 - **Context Tampering:** If an attacker alters `env_name` or `section`, client unsealing fails (`AuthenticationFailed`) because the context is bound as AAD into the response tag.
