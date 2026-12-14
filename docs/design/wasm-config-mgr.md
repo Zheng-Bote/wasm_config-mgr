@@ -20,6 +20,8 @@ Das System besteht aus einer Bibliothek (`src/lib.rs`) mit vier Schichten und ei
 
 1. **`src/ini`**:
    - Parst INI-Text in eine strukturierte `IniDocument`-Repräsentation (`BTreeMap<String, BTreeMap<String, String>>`).
+   - Lehnt doppelte Sektionen und doppelte Schlüssel innerhalb einer Sektion als `IniError::SyntaxError` mit Zeilennummer ab; rohe Steuerzeichen in Werten sind unzulässig und müssen über Escape-Sequenzen (`\n`, `\r`, `\t`, `\\`, `\"`) notiert werden.
+   - Serialisiert verlustfrei: Sonderzeichen, Steuerzeichen und führende/nachgestellte Leerzeichen werden gequotet und escaped, sodass `parse(serialize(doc)) == doc` gilt.
    - Extrahiert aus der reservierten Sektion `[__policy__]` das `PolicyManifest` mit Client-Definitionen (`client.<id>.hmac_secret`, `client.<id>.ed25519_pubkey`, `client.<id>.allow`).
 2. **`src/crypto`**:
    - Implementiert das Containerformat `WCFG` (Version 1) mit 34-Byte Header als AAD und AES-256-GCM.
