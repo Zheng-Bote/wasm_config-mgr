@@ -8,6 +8,7 @@ use wasm_config_mgr::{
     crypto::{CryptoError, HEADER_LEN, KeyMaterial, decrypt_ini, encrypt_ini},
     ini::{IniDocument, IniError},
 };
+use zeroize::Zeroizing;
 
 fn sample_ini_with_policy(ed25519_pub_hex: &str) -> String {
     format!(
@@ -272,8 +273,7 @@ fn test_ac4_authorized_env_retrieval_hmac_and_ed25519() {
     // 1. Authorized HMAC-SHA256 request for `database.password`
     let client_secret =
         hex::decode("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff").unwrap();
-    let hmac_token =
-        generate_hmac_token("billing_service", "database", "password", &client_secret);
+    let hmac_token = generate_hmac_token("billing_service", "database", "password", &client_secret);
 
     let env_out = query_sealed_env(
         &container,
@@ -294,7 +294,7 @@ fn test_ac4_authorized_env_retrieval_hmac_and_ed25519() {
         "database",
         "password",
         None,
-        &TokenKeySpec::HmacSecret(client_secret.clone()),
+        &TokenKeySpec::HmacSecret(Zeroizing::new(client_secret.clone())),
     )
     .expect("authorized client can unseal its response");
     assert_eq!(unsealed_db.as_str(), "s3cr3t_db_p@ssw0rd!");
@@ -320,7 +320,7 @@ fn test_ac4_authorized_env_retrieval_hmac_and_ed25519() {
         "stripe",
         "api_key",
         Some("STRIPE_SECRET_KEY"),
-        &TokenKeySpec::HmacSecret(client_secret),
+        &TokenKeySpec::HmacSecret(Zeroizing::new(client_secret)),
     )
     .expect("client can unseal exported stripe secret");
     assert_eq!(unsealed_stripe.as_str(), "sk_live_987654321");
@@ -346,7 +346,7 @@ fn test_ac4_authorized_env_retrieval_hmac_and_ed25519() {
         "logging",
         "endpoint",
         Some("LOG_URL"),
-        &TokenKeySpec::Ed25519Seed(ed_seed),
+        &TokenKeySpec::Ed25519Seed(Zeroizing::new(ed_seed)),
     )
     .expect("Ed25519 client can unseal its response");
     assert_eq!(
@@ -496,8 +496,7 @@ fn test_ac7_end_to_end_response_sealing_no_plaintext_on_stdout() {
     let raw_key_str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
     let client_secret_hex = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
     let client_secret = hex::decode(client_secret_hex).unwrap();
-    let hmac_token =
-        generate_hmac_token("billing_service", "database", "password", &client_secret);
+    let hmac_token = generate_hmac_token("billing_service", "database", "password", &client_secret);
 
     let tmp_dir = std::env::temp_dir().join("wasm_config_mgr_test_ac7");
     let _ = std::fs::create_dir_all(&tmp_dir);
@@ -574,7 +573,7 @@ fn test_ac7_end_to_end_response_sealing_no_plaintext_on_stdout() {
         "database",
         "password",
         Some("OTHER_ENV_NAME"),
-        &TokenKeySpec::HmacSecret(client_secret.clone()),
+        &TokenKeySpec::HmacSecret(Zeroizing::new(client_secret.clone())),
     );
     assert!(matches!(
         wrong_env_unseal,
@@ -587,7 +586,7 @@ fn test_ac7_end_to_end_response_sealing_no_plaintext_on_stdout() {
         "database",
         "password",
         Some("DB_PASSWORD"),
-        &TokenKeySpec::HmacSecret(b"wrong_secret".to_vec()),
+        &TokenKeySpec::HmacSecret(Zeroizing::new(b"wrong_secret".to_vec())),
     );
     assert!(matches!(
         wrong_secret_unseal,

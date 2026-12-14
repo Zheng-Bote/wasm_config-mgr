@@ -6,6 +6,7 @@ use crate::{
 };
 use std::fs;
 use thiserror::Error;
+use zeroize::Zeroizing;
 
 #[cfg(feature = "wit-bindgen")]
 wit_bindgen::generate!({
@@ -50,8 +51,10 @@ impl ConfigProvider {
             })?;
 
         let key_env = master_key_env.unwrap_or(crate::cli::DEFAULT_MASTER_KEY_ENV);
-        let master_key_str = std::env::var(key_env)
-            .map_err(|_| ProviderError::MissingMasterKey(key_env.to_string()))?;
+        let master_key_str = Zeroizing::new(
+            std::env::var(key_env)
+                .map_err(|_| ProviderError::MissingMasterKey(key_env.to_string()))?,
+        );
         let key_material = KeyMaterial::from_raw_str(&master_key_str)
             .map_err(|e| ProviderError::InvalidMasterKey(e.to_string()))?;
 
@@ -81,10 +84,13 @@ impl ConfigProvider {
         key: &str,
         env_name: &str,
         secret_hex: &str,
-    ) -> Result<String, ProviderError> {
-        let secret_bytes =
-            hex::decode(secret_hex).map_err(|e| ProviderError::InvalidSecretHex(e.to_string()))?;
-        let unsealed = unseal_env_value(
+    ) -> Result<Zeroizing<String>, ProviderError> {
+        let secret_hex = Zeroizing::new(secret_hex.to_string());
+        let secret_bytes = Zeroizing::new(
+            hex::decode(secret_hex.as_str())
+                .map_err(|e| ProviderError::InvalidSecretHex(e.to_string()))?,
+        );
+        unseal_env_value(
             sealed_value,
             client_id,
             section,
@@ -92,9 +98,7 @@ impl ConfigProvider {
             Some(env_name),
             &TokenKeySpec::HmacSecret(secret_bytes),
         )
-        .map_err(ProviderError::Unseal)?;
-
-        Ok((*unsealed).clone())
+        .map_err(ProviderError::Unseal)
     }
 }
 
@@ -107,8 +111,16 @@ impl exports::wasm_config::provider::reader::Guest for ConfigProvider {
         token: String,
         env_name: String,
     ) -> Result<String, String> {
-        Self::get_sealed(&container_path, &section, &key, &token, &env_name, None)
-            .map_err(|e| e.to_string())
+        let token = Zeroizing::new(token);
+        Self::get_sealed(
+            &container_path,
+            &section,
+            &key,
+            token.as_str(),
+            &env_name,
+            None,
+        )
+        .map_err(|e| e.to_string())
     }
 
     fn unseal_hmac(
@@ -119,14 +131,16 @@ impl exports::wasm_config::provider::reader::Guest for ConfigProvider {
         env_name: String,
         secret_hex: String,
     ) -> Result<String, String> {
+        let secret_hex = Zeroizing::new(secret_hex);
         Self::unseal_hmac(
             &sealed_value,
             &client_id,
             &section,
             &key,
             &env_name,
-            &secret_hex,
+            secret_hex.as_str(),
         )
+        .map(|value| value.as_str().to_string())
         .map_err(|e| e.to_string())
     }
 }

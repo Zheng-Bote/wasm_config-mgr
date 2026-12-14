@@ -381,10 +381,21 @@ USAGE:
 KEY_OPTIONS:
   --raw-key <hex|base64>        Direkter 256-Bit AES Master-Key (64 Hex-Zeichen, 44 Base64-Zeichen oder 32 ASCII-Bytes)
   --passphrase <str>            Passphrase für Argon2id-Schlüsselableitung
-  --key-file <path>             Pfad zu einer Schlüsseldatei mit dem 256-Bit-Key
+  --key-file <path>             Pfad zu einer Schlüsseldatei mit dem 256-Bit-Key ('-' liest stdin)
   --key-env <ENV>               Name der ENV-Variable für den Raw-Key (Standard: WASM_CONFIG_MASTER_KEY)
   --passphrase-env <ENV>        Name der ENV-Variable für die Passphrase (Standard: WASM_CONFIG_PASSPHRASE)
+
+SECURITY:
+  Secrets passed as command-line flags (--raw-key, --passphrase, --token,
+  --hmac-secret, --ed25519-privkey) may be visible in process listings (ps)
+  and shell history. Prefer environment variables (WASM_CONFIG_MASTER_KEY,
+  WASM_CONFIG_PASSPHRASE, WASM_CONFIG_TOKEN), --key-file <path>, or
+  --key-file - (stdin).
 ```
+
+### Umgang mit Geheimnissen
+
+Über Kommandozeilen-Flags (`--raw-key`, `--passphrase`, `--token`, `--hmac-secret`, `--ed25519-privkey`) übergebene Geheimnisse können für andere lokale Benutzer in Prozesslisten (`ps`) sichtbar sein und in der Shell-History landen. Bevorzuge Umgebungsvariablen (`WASM_CONFIG_MASTER_KEY`, `WASM_CONFIG_PASSPHRASE`, `WASM_CONFIG_TOKEN`), `--key-file <path>`/`--key-env`/`--passphrase-env` oder das Einlesen des Schlüssels über stdin via `--key-file -`. Sensible Werte im Speicher sind in `zeroize::Zeroizing` gekapselt; `Debug`-Ausgaben geheimnistragender Typen sind redigiert.
 
 ---
 

@@ -29,7 +29,7 @@ pub enum AuthError {
     EntryNotFound { section: String, key: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum AccessToken {
     Hmac {
         client_id: String,
@@ -41,12 +41,38 @@ pub enum AccessToken {
     },
 }
 
+impl std::fmt::Debug for AccessToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Hmac { client_id, .. } => f
+                .debug_struct("Hmac")
+                .field("client_id", client_id)
+                .field("signature", &"[REDACTED]")
+                .finish(),
+            Self::Ed25519 { client_id, .. } => f
+                .debug_struct("Ed25519")
+                .field("client_id", client_id)
+                .field("signature", &"[REDACTED]")
+                .finish(),
+        }
+    }
+}
+
 /// Verified result of an authorization check, including the caller's token type and client policy for response sealing.
-#[derive(Debug)]
 pub struct AuthorizedEntry<'a> {
     pub value: &'a str,
     pub client_policy: &'a ClientPolicy,
     pub token: AccessToken,
+}
+
+impl std::fmt::Debug for AuthorizedEntry<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthorizedEntry")
+            .field("value", &"[REDACTED]")
+            .field("client_policy", self.client_policy)
+            .field("token", &self.token)
+            .finish()
+    }
 }
 
 /// Builds the canonical message signed by a client requesting `(section, key)`.
