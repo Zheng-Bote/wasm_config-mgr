@@ -86,6 +86,11 @@ fn test_cli_key_resolution_edge_cases() {
     let dir = tempfile::tempdir().expect("tempdir");
     let key_file = dir.path().join("master.key");
     std::fs::write(&key_file, &key_hex).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
     let key_file_str = key_file.to_string_lossy().into_owned();
     assert!(
         parse_cli_args(&args(&[

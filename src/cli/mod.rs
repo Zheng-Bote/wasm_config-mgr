@@ -6,7 +6,11 @@ use crate::{
     },
     ini::{IniDocument, IniError},
 };
-use std::{env, fmt, fs, io::Read, path::PathBuf};
+use std::{
+    env, fmt, fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
@@ -309,6 +313,86 @@ impl fmt::Debug for TokenKeySpec {
     }
 }
 
+fn read_key_file(path: &Path) -> Result<Zeroizing<String>, CliError> {
+    if path == Path::new("-") {
+        let mut buf = Zeroizing::new(String::new());
+        std::io::stdin().read_to_string(&mut buf)?;
+        return Ok(buf);
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = fs::metadata(path)?;
+        let mode = metadata.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            return Err(CliError::InvalidArgs(format!(
+                "key file has insecure permissions {mode:04o}; require 0600 or stricter"
+            )));
+        }
+    }
+
+    Ok(Zeroizing::new(fs::read_to_string(path)?))
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| CliError::InvalidArgs("output path has no file name".into()))?;
+    let file_name = file_name.to_string_lossy();
+
+    for _ in 0..8 {
+        let mut suffix = [0u8; 8];
+        getrandom::getrandom(&mut suffix).map_err(|_| CliError::Crypto(CryptoError::RngFailure))?;
+        let tmp_path = parent.join(format!(".{file_name}.tmp.{}", hex::encode(suffix)));
+
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+
+        let mut file = match options.open(&tmp_path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(CliError::Io(error)),
+        };
+
+        if let Err(error) = file.write_all(bytes) {
+            drop(file);
+            let _ = fs::remove_file(&tmp_path);
+            return Err(CliError::Io(error));
+        }
+        drop(file);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Err(error) = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600)) {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(CliError::Io(error));
+            }
+        }
+
+        if let Err(error) = fs::rename(&tmp_path, path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(CliError::Io(error));
+        }
+        return Ok(());
+    }
+
+    Err(CliError::Io(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not create a unique temporary output file",
+    )))
+}
+
 fn resolve_key_material(
     raw_key: Option<String>,
     passphrase: Option<String>,
@@ -324,13 +408,7 @@ fn resolve_key_material(
         return Ok(KeyMaterial::from_passphrase(p)?);
     }
     if let Some(path) = key_file {
-        let content = if path.as_os_str() == "-" {
-            let mut buf = Zeroizing::new(String::new());
-            std::io::stdin().read_to_string(&mut buf)?;
-            buf
-        } else {
-            Zeroizing::new(fs::read_to_string(path)?)
-        };
+        let content = read_key_file(&path)?;
         return Ok(KeyMaterial::from_raw_str(content.trim())?);
     }
     let k_env_name = key_env.as_deref().unwrap_or(DEFAULT_MASTER_KEY_ENV);
@@ -536,18 +614,18 @@ pub fn parse_cli_args(args: &[String]) -> Result<Command, CliError> {
 pub fn execute_command(cmd: Command) -> Result<Option<String>, CliError> {
     match cmd {
         Command::Encrypt { input, output, key } => {
-            let plaintext = fs::read_to_string(&input)?;
+            let plaintext = Zeroizing::new(fs::read_to_string(&input)?);
             let doc = IniDocument::parse(&plaintext)?;
             let _ = doc.extract_policy()?;
             let encrypted = encrypt_ini(&plaintext, &key)?;
-            fs::write(&output, encrypted)?;
+            write_atomic(&output, &encrypted)?;
             Ok(None)
         }
         Command::Decrypt { input, output, key } => {
             let container = fs::read(&input)?;
             let plaintext = decrypt_ini(&container, &key)?;
             if let Some(out_path) = output {
-                fs::write(out_path, plaintext.as_bytes())?;
+                write_atomic(&out_path, plaintext.as_bytes())?;
                 Ok(None)
             } else {
                 Ok(Some((*plaintext).clone()))
