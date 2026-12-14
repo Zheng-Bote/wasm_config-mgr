@@ -70,6 +70,8 @@ The project is structured according to the [Constitution](constitution.md) into 
 | **Authorization** | [`src/auth/mod.rs`](src/auth/mod.rs) | HMAC-SHA256 (constant-time) & Ed25519 token verification and allowlist matching |
 | **CLI & ENV** | [`src/cli/mod.rs`](src/cli/mod.rs) | WASI CLI parsing, file I/O, sealed ENV formatting, and unsealing |
 
+Ed25519 response sealing validates client and ephemeral points against small-order/identity encodings and uses strict Ed25519 signature verification (`verify_strict`). Canonical auth messages, seal AAD and key-derivation contexts injectively escape `:` and `%` in context fields (ordinary identifiers remain unchanged, preserving `wcfg-sealed:v1` compatibility).
+
 ---
 
 ## Build & Installation

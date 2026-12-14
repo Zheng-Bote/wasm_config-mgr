@@ -70,6 +70,8 @@ Das Projekt ist gemäß der [Verfassung](constitution.md) in vier Schichten unte
 | **Autorisierung** | [`src/auth/mod.rs`](src/auth/mod.rs) | HMAC-SHA256 (Constant-Time) & Ed25519 Token-Prüfung sowie Allowlist-Matching |
 | **CLI & ENV** | [`src/cli/mod.rs`](src/cli/mod.rs) | WASI-CLI-Parsing, Dateizugriff, versiegelte ENV-Formatierung und `unseal` |
 
+Ed25519 Response Sealing validiert Client- und ephemere Punkte gegen Small-Order-/Identity-Kodierungen und nutzt strikte Ed25519-Signaturprüfung (`verify_strict`). Kanonische Auth-Messages, Seal-AAD und Key-Derivation-Kontexte escapen `:` und `%` injektiv (normale Identifikatoren bleiben unverändert, `wcfg-sealed:v1`-Kompatibilität bleibt erhalten).
+
 ---
 
 ## Build & Installation
