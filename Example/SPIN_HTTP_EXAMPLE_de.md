@@ -34,14 +34,23 @@ sequenceDiagram
 
 ## 2. Starten des Spin-Dienstes
 
-### A) Kompilieren der Spin-WASI-Komponente
+`spin/spin.toml` bindet ausschließlich den verschlüsselten Container (`Example/db_config.wcfg`) ein und enthält keine fest hinterlegten Schlüssel oder Klartext-Konfiguration. Der Master-Key wird zur Laufzeit über `spin up --env` injiziert.
+
+### A) Demo-Secrets und verschlüsselten Container vorbereiten
+```bash
+export WASM_CONFIG_MASTER_KEY="$(openssl rand -hex 32)"
+export CLIENT_HMAC_SECRET="$(openssl rand -hex 32)"
+python3 Example/query_db_config.py   # rendert die Vorlage und schreibt Example/db_config.wcfg (verschlüsselt)
+```
+
+### B) Kompilieren der Spin-WASI-Komponente
 ```bash
 cargo build --bin wasm_config_provider_spin --target wasm32-wasip2 --release
 ```
 
-### B) Spin Service starten
+### C) Spin Service starten
 ```bash
-spin up --file spin/spin.toml
+spin up --file spin/spin.toml --env WASM_CONFIG_MASTER_KEY="$WASM_CONFIG_MASTER_KEY"
 ```
 
 Der Dienst lauscht standardmäßig auf `http://127.0.0.1:3000`.
@@ -51,7 +60,7 @@ Der Dienst lauscht standardmäßig auf `http://127.0.0.1:3000`.
 ## 3. Abfrage mit `curl`
 
 ### Schritt 1: Token für den Client berechnen
-Für den Client `python_db_app` mit dem Secret `4f8b2c19a7d3e605112233445566778899aabbccddeeff00123456789abcdef0`:
+Verwende dasselbe `CLIENT_HMAC_SECRET`, das beim Erzeugen des Containers injiziert wurde (siehe Abschnitt 2):
 
 ```bash
 # Token über CLI generieren (oder im Client per HMAC-SHA256 berechnen):
@@ -60,7 +69,7 @@ TOKEN=$(wasmtime run target/wasm32-wasip2/release/wasm_config-mgr.wasm \
   --client python_db_app \
   --section database \
   --key password \
-  --hmac-secret 4f8b2c19a7d3e605112233445566778899aabbccddeeff00123456789abcdef0)
+  --hmac-secret "$CLIENT_HMAC_SECRET")
 
 echo "$TOKEN"
 # Beispiel: hmac:python_db_app:783ccc054de425b3fbe56286...
@@ -104,11 +113,12 @@ Hier ist ein kurzes Python-Skript, das die Abfrage über HTTP durchführt und de
 ```python
 import hashlib
 import hmac
+import os
 import requests
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 CLIENT_ID = "python_db_app"
-CLIENT_SECRET = bytes.fromhex("4f8b2c19a7d3e605112233445566778899aabbccddeeff00123456789abcdef0")
+CLIENT_SECRET = bytes.fromhex(os.environ["CLIENT_HMAC_SECRET"])
 
 # 1. HMAC Token lokal berechnen
 msg = f"wasm-config-mgr:v1:{CLIENT_ID}:database:password".encode("utf-8")

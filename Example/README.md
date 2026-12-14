@@ -8,8 +8,8 @@ This directory ([`./Example`](.)) contains a complete, runnable example demonstr
 
 | File | Description |
 | :--- | :--- |
-| [`db_config.ini`](db_config.ini) | Example configuration file containing the `[__policy__]` manifest, `[database]` credentials, and a restricted `[admin]` section. |
-| [`query_db_config.py`](query_db_config.py) | Authorized Python client script (`client_id = python_db_app`) that encrypts the INI file, retrieves DB entries end-to-end sealed, and unseals them directly in Python process memory. |
+| [`db_config.ini`](db_config.ini) | Non-production template containing the `[__policy__]` manifest, `[database]` section, and a restricted `[admin]` section; all secrets are `__...__` placeholders. |
+| [`query_db_config.py`](query_db_config.py) | Authorized Python client script (`client_id = python_db_app`) that renders the template with ephemeral/env-provided demo secrets, encrypts it, retrieves DB entries end-to-end sealed, and unseals them directly in Python process memory. |
 
 ---
 
@@ -21,8 +21,9 @@ sequenceDiagram
     participant WASI as wasm_config-mgr<br/>(WASI / Native)
     participant FS as db_config.wcfg<br/>(AES-256-GCM Container)
 
-    Note over Py,FS: 1. Initial Encryption
-    Py->>WASI: encrypt --input db_config.ini --output db_config.wcfg
+    Note over Py,FS: 1. Render Template & Initial Encryption
+    Py->>Py: Render db_config.ini placeholders with ephemeral/env-provided secrets
+    Py->>WASI: encrypt --input <rendered.ini> --output db_config.wcfg
     WASI->>FS: Writes header (AAD) + AES-256-GCM ciphertext
 
     Note over Py,WASI: 2. Authorized Query (for host, port, name, user, password, ssl_mode)
@@ -42,17 +43,14 @@ sequenceDiagram
 
 ## 1. The Example INI (`db_config.ini`)
 
-In [`db_config.ini`](db_config.ini), two clients with different access privileges are configured:
-
-- **`python_db_app`**: Granted full access to all keys under `[database]` via `allow = database.*`, but has **no** access to `[admin]`.
-- **`reporting_worker`**: Granted read access only to `database.host` and `database.port` (cannot read `database.password`).
+[`db_config.ini`](db_config.ini) is a versioned **non-production template**. It contains no reusable secrets; `query_db_config.py` replaces the placeholders at runtime with values from `WASM_CONFIG_MASTER_KEY`, `CLIENT_HMAC_SECRET`, and `REPORTING_WORKER_HMAC_SECRET` (or generates ephemeral demo values when they are unset).
 
 ```ini
 [__policy__]
-client.python_db_app.hmac_secret = 4f8b2c19a7d3e605112233445566778899aabbccddeeff00123456789abcdef0
+client.python_db_app.hmac_secret = __PYTHON_DB_APP_HMAC_SECRET__
 client.python_db_app.allow = database.*
 
-client.reporting_worker.hmac_secret = 99887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbbaa
+client.reporting_worker.hmac_secret = __REPORTING_WORKER_HMAC_SECRET__
 client.reporting_worker.allow = database.host, database.port
 
 [database]
@@ -60,12 +58,17 @@ host = "pg-prod.internal.example.org"
 port = 5432
 name = "orders_production"
 user = "app_orders_rw"
-password = "DB_S3cr3t_P@ssw0rd_2026!#99"
+password = "__DATABASE_PASSWORD__"
 ssl_mode = "verify-full"
 
 [admin]
-root_api_token = "adm_live_top_secret_token_do_not_expose"
+root_api_token = "__ADMIN_ROOT_API_TOKEN__"
 ```
+
+Two clients with different access privileges are configured:
+
+- **`python_db_app`**: Granted full access to all keys under `[database]` via `allow = database.*`, but has **no** access to `[admin]`.
+- **`reporting_worker`**: Granted read access only to `database.host` and `database.port` (cannot read `database.password`).
 
 ---
 
@@ -79,12 +82,14 @@ python3 Example/query_db_config.py
 
 > [!TIP]
 > If `wasmtime` is installed and `target/wasm32-wasip2/release/wasm_config-mgr.wasm` is built, the script automatically executes the WASI Preview 2 module inside the `wasmtime` sandbox (with `--dir=Example`). Otherwise, it seamlessly falls back to the compiled native binary.
+>
+> For a reproducible run, export `WASM_CONFIG_MASTER_KEY` and `CLIENT_HMAC_SECRET` (for example via `openssl rand -hex 32`) before running the script; otherwise ephemeral demo secrets are generated for that run only. The rendered INI is written to a temporary file in `Example/`, encrypted to `Example/db_config.wcfg`, and deleted afterwards.
 
 ### Example Output
 
 ```text
 [*] Using runner: /.../target/debug/wasm_config-mgr
-[*] 1. Encrypting db_config.ini -> db_config.wcfg (AES-256-GCM)...
+[*] 1. Rendering db_config.ini with ephemeral demo secrets -> db_config.wcfg (AES-256-GCM)...
     Container created (1703 bytes, Header Magic: b'WCFG')
 
 [*] 2. Querying database configuration as client 'python_db_app' (end-to-end sealed):

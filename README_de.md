@@ -145,7 +145,7 @@ endpoint = "https://logs.internal.example.com/ingest"
 Der Master-Key (32 Bytes / 64 Hex-Zeichen) wird über die Umgebungsvariable `WASM_CONFIG_MASTER_KEY` (oder `--raw-key` / `--key-file`) übergeben:
 
 ```bash
-export WASM_CONFIG_MASTER_KEY="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+export WASM_CONFIG_MASTER_KEY="<64-hex-character-master-key>"
 
 # Mit Wasmtime (capability-based: nur aktuelles Verzeichnis freigeben)
 wasmtime run --dir=. --env WASM_CONFIG_MASTER_KEY \
@@ -300,9 +300,9 @@ wasmtime run --env DATABASE_PASSWORD \
 Im Ordner [`./Example`](Example/) befindet sich ein direkt ausführbares Ende-zu-Ende-Beispiel, das zeigt, wie eine Python-Anwendung eine Datenbank-Konfiguration verschlüsselt, autorisiert abfragt und im eigenen Arbeitsspeicher entsiegelt:
 
 - **[`Example/README_de.md`](Example/README_de.md):** Detailbeschreibung des Beispiels und des kryptografischen Ablaufs.
-- **[`Example/db_config.ini`](Example/db_config.ini):** Beispiel-INI mit `[__policy__]`-Freigaben für `python_db_app` (`allow = database.*`), einer `[database]`-Sektion (`host`, `port`, `name`, `user`, `password`, `ssl_mode`) und einer gesperrten `[admin]`-Sektion.
+- **[`Example/db_config.ini`](Example/db_config.ini):** Nicht-produktive Vorlage mit `[__policy__]`-Freigaben für `python_db_app` (`allow = database.*`), einer `[database]`-Sektion (`host`, `port`, `name`, `user`, `password`, `ssl_mode`), einer gesperrten `[admin]`-Sektion und `__...__`-Platzhaltern.
 - **[`Example/query_db_config.py`](Example/query_db_config.py):** Python-Skript, das:
-  1. `Example/db_config.ini` nach `Example/db_config.wcfg` (AES-256-GCM) verschlüsselt,
+  1. die Vorlage mit ephemeren/umgebungsinjizierten Demo-Secrets rendert und nach `Example/db_config.wcfg` (AES-256-GCM) verschlüsselt,
   2. für jeden Datenbank-Parameter das HMAC-SHA256-Zugriffs-Token berechnet,
   3. über `wasm_config-mgr get` die Ende-zu-Ende versiegelten Umgebungsvariablen (`DB_PASSWORD=wcfg-sealed:v1:hmac:...`) abruft und in `os.environ` speichert,
   4. die Werte direkt im Python-Arbeitsspeicher (`unseal_in_memory_python` via AES-256-GCM + AAD-Verifikation) entsiegelt und
@@ -332,13 +332,18 @@ world config-provider {
 ```
 
 ### 2. Fermyon Spin HTTP Service (`spin/spin.toml`)
-Der Spin Micro-Vault HTTP Service setzt auf `wasi:http` auf und beantwortet Anfragen unter `/v1/config/get`:
+Der Spin Micro-Vault HTTP Service setzt auf `wasi:http` auf und beantwortet Anfragen unter `/v1/config/get`. Das Manifest bindet nur den verschlüsselten Container (`Example/db_config.wcfg`) ein und injiziert den Master-Key zur Laufzeit; es werden keine Klartext-Konfigurationen oder festen Schlüssel mitgeliefert:
 ```bash
+# Demo-Secrets und verschlüsselten Container vorbereiten (schreibt Example/db_config.wcfg)
+export WASM_CONFIG_MASTER_KEY="$(openssl rand -hex 32)"
+export CLIENT_HMAC_SECRET="$(openssl rand -hex 32)"
+python3 Example/query_db_config.py
+
 # Baue die Spin-WASI-Preview-2-Komponente
 cargo build --bin wasm_config_provider_spin --target wasm32-wasip2 --release
 
-# Mit Fermyon Spin starten
-spin up --file spin/spin.toml
+# Mit Fermyon Spin starten und Master-Key zur Laufzeit injizieren
+spin up --file spin/spin.toml --env WASM_CONFIG_MASTER_KEY="$WASM_CONFIG_MASTER_KEY"
 ```
 
 #### HTTP-Abfrage-Beispiel:

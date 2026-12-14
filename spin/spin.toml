@@ -10,10 +10,13 @@ description = "Fermyon Spin Micro-Vault HTTP Service for wasm-config-mgr"
 route = "/v1/config/..."
 component = "config-service"
 
+# Only the encrypted container is mounted; never bundle plaintext configuration.
+# Inject the master key at runtime with:
+#   spin up --file spin/spin.toml --env WASM_CONFIG_MASTER_KEY="$WASM_CONFIG_MASTER_KEY"
 [component.config-service]
-source = "target/wasm32-wasip2/release/wasm_config_provider_spin.wasm"
-files = [{ source = "Example/", destination = "Example/" }]
-environment = { WASM_CONFIG_MASTER_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
+source = "../target/wasm32-wasip2/release/wasm_config_provider_spin.wasm"
+files = [{ source = "../Example/db_config.wcfg", destination = "Example/db_config.wcfg" }]
 [component.config-service.build]
 command = "cargo build --bin wasm_config_provider_spin --target wasm32-wasip2 --release"
+workdir = ".."
 watch = ["src/**/*.rs", "Cargo.toml"]

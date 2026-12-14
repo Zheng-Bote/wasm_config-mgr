@@ -22,9 +22,11 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,15 +34,18 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 EXAMPLE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = EXAMPLE_DIR.parent
-INI_FILE = EXAMPLE_DIR / "db_config.ini"
+TEMPLATE_FILE = EXAMPLE_DIR / "db_config.ini"
 WCFG_FILE = EXAMPLE_DIR / "db_config.wcfg"
 
-# 256-bit AES-GCM master key for the container (64 hex characters = 32 bytes)
-MASTER_KEY_HEX = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-
-# Client identity and secret 256-bit HMAC key (matches [__policy__] in db_config.ini)
+# Client identity and secret 256-bit HMAC key. On each run, secrets are read
+# from environment variables or generated as ephemeral demo values; no
+# reusable secrets are stored in the repository.
 CLIENT_ID = "python_db_app"
-CLIENT_HMAC_SECRET_HEX = "4f8b2c19a7d3e605112233445566778899aabbccddeeff00123456789abcdef0"
+MASTER_KEY_HEX = os.environ.get("WASM_CONFIG_MASTER_KEY") or secrets.token_hex(32)
+CLIENT_HMAC_SECRET_HEX = os.environ.get("CLIENT_HMAC_SECRET") or secrets.token_hex(32)
+REPORTING_WORKER_HMAC_SECRET_HEX = (
+    os.environ.get("REPORTING_WORKER_HMAC_SECRET") or secrets.token_hex(32)
+)
 
 
 @dataclass(frozen=True)
@@ -94,13 +99,31 @@ def create_hmac_request_token(client_id: str, section: str, key: str, secret_hex
     return f"hmac:{client_id}:{signature}"
 
 
-def encrypt_ini_container(runner: list[str], env: dict[str, str]) -> None:
-    """Encrypts `Example/db_config.ini` to `Example/db_config.wcfg` (AES-256-GCM)."""
+def render_runtime_ini() -> Path:
+    """Renders the versioned template with ephemeral/env-provided demo secrets."""
+    template = TEMPLATE_FILE.read_text(encoding="utf-8")
+    replacements = {
+        "__PYTHON_DB_APP_HMAC_SECRET__": CLIENT_HMAC_SECRET_HEX,
+        "__REPORTING_WORKER_HMAC_SECRET__": REPORTING_WORKER_HMAC_SECRET_HEX,
+        "__DATABASE_PASSWORD__": secrets.token_hex(16),
+        "__ADMIN_ROOT_API_TOKEN__": secrets.token_hex(24),
+    }
+    for placeholder, value in replacements.items():
+        template = template.replace(placeholder, value)
+
+    fd, path = tempfile.mkstemp(prefix=".db_config_", suffix=".ini", dir=EXAMPLE_DIR)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(template)
+    return Path(path)
+
+
+def encrypt_ini_container(runner: list[str], env: dict[str, str], ini_file: Path) -> None:
+    """Encrypts a rendered INI file to `Example/db_config.wcfg` (AES-256-GCM)."""
     cmd = [
         *runner,
         "encrypt",
         "--input",
-        str(INI_FILE),
+        str(ini_file),
         "--output",
         str(WCFG_FILE),
     ]
@@ -147,12 +170,13 @@ def unseal_in_memory_python(
     section: str,
     key: str,
     client_id: str = CLIENT_ID,
-    secret_hex: str = CLIENT_HMAC_SECRET_HEX,
+    secret_hex: str | None = None,
 ) -> str:
     """
     Unseals the `wcfg-sealed:v1:hmac:...` value stored in `os.environ[env_name]`
     completely in Python process memory (without subprocess and without stdout!).
     """
+    secret_hex = secret_hex or CLIENT_HMAC_SECRET_HEX
     sealed_val = os.environ[env_name]
     prefix = "wcfg-sealed:v1:hmac:"
     if not sealed_val.startswith(prefix):
@@ -179,8 +203,15 @@ def main() -> int:
     base_env["WASM_CONFIG_MASTER_KEY"] = MASTER_KEY_HEX
 
     print(f"[*] Using runner: {' '.join(runner)}")
-    print(f"[*] 1. Encrypting {INI_FILE.name} -> {WCFG_FILE.name} (AES-256-GCM)...")
-    encrypt_ini_container(runner, base_env)
+    print(
+        f"[*] 1. Rendering {TEMPLATE_FILE.name} with ephemeral demo secrets -> "
+        f"{WCFG_FILE.name} (AES-256-GCM)..."
+    )
+    rendered_ini = render_runtime_ini()
+    try:
+        encrypt_ini_container(runner, base_env, rendered_ini)
+    finally:
+        rendered_ini.unlink(missing_ok=True)
     print(f"    Container created ({WCFG_FILE.stat().st_size} bytes, Header Magic: {WCFG_FILE.read_bytes()[:4]!r})\n")
 
     print(f"[*] 2. Querying database configuration as client '{CLIENT_ID}' (end-to-end sealed):")
@@ -221,20 +252,6 @@ def main() -> int:
         fetch_sealed_env_entry(runner, base_env, "admin", "root_api_token", "ADMIN_TOKEN")
     except subprocess.CalledProcessError as exc:
         print(f"    Expectedly rejected (Exit Code {exc.returncode}): {exc.stderr.strip()}")
-
-    return 0
-    print(f"    Host     : {db_cfg.host}")
-    print(f"    Port     : {db_cfg.port}")
-    print(f"    Database : {db_cfg.name}")
-    print(f"    User     : {db_cfg.user}")
-    print(f"    Password : {db_cfg.password[:4]}{'*' * (len(db_cfg.password) - 4)} (erfolgreich im Speicher entsiegelt)")
-    print(f"    DSN      : {db_cfg.masked_dsn()}")
-
-    print("\n[*] 5. Negativ-Test: Client 'python_db_app' versucht unberechtigt [admin] root_api_token abzufragen...")
-    try:
-        fetch_sealed_env_entry(runner, base_env, "admin", "root_api_token", "ADMIN_TOKEN")
-    except subprocess.CalledProcessError as exc:
-        print(f"    Erwartetermaßen abgelehnt (Exit-Code {exc.returncode}): {exc.stderr.strip()}")
 
     return 0
 
